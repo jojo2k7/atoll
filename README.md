@@ -471,7 +471,8 @@ Hold the microphone button in the assistant's box and speak; let go and what
 you said is sent. A tap starts listening and a second tap stops, and the
 `voice` action does the same from a shortcut. Speech is turned into text on
 this computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) - no
-audio leaves it - so it needs `whisper.cpp` from the AUR and a model:
+audio leaves it - so it needs `whisper-cpp` (in Arch's extra repository) and a
+model:
 
 ```sh
 mkdir -p ~/.local/share/atoll/whisper
@@ -482,6 +483,48 @@ curl -L -o ~/.local/share/atoll/whisper/ggml-base.bin \
 The smallest model found there is used; *Settings → Assistant → Talking to
 it* picks another, sets the language, and turns off sending straight away so
 the words land in the box to check first.
+
+### Hands-free
+
+Turn on *Settings → Assistant → Hands-free* (or the **Listen** toggle in the
+dashboard, or `atollctl voice on`) and the island answers to its name. Say it,
+then what you want, in one breath or after the chime:
+
+- "Atoll, what's the weather in Berlin?" - anything else goes to the assistant
+- "Atoll, pause" / "next song" / "louder" / "mute"
+- "Atoll, timer for ten minutes" / "remind me at 3 pm to call mom"
+- "Atoll, ring my phone" / "pick a colour" / "do not disturb"
+- "Atoll, reply saying I'm on my way" - to the notification on screen
+
+Questions the island puts up are answered without the name: "yes", "no",
+"always", "the second one", "never mind" for the assistant's permission
+prompts and choices, "snooze" or "stop" for a ringing alarm. After an answer
+it keeps listening for `voice.followUpSeconds` so a follow-up needs no name
+either. Whenever it listens like this, a ring pulses around the island with a
+small microphone at its edge. "Stop", "close", "close the menu" or "thanks"
+put away whatever is open - the dashboard, the assistant, an alarm - and stop
+a running answer; while something is open they work without the name.
+
+Answers to spoken questions are read aloud, starting with the first sentence
+while the rest is still being written, along with permission prompts, choices
+and confirmations such as "Timer set for ten minutes". Code stays on screen.
+It speaks with [Piper](https://github.com/rhasspy/piper) when that is
+installed (`piper-tts-bin` from the AUR, with a voice such as
+`en_US-lessac-medium` in `~/.local/share/atoll/tts/voices` or a
+`piper-voices-*` package) and with `espeak-ng` otherwise. While it talks it
+does not listen to itself; a plain "stop" still interrupts it. German works
+too ("Atoll, stell einen Timer auf zehn Minuten", "ja", "nächstes Lied").
+
+There is no voice training: whisper understands any voice, so the name works
+for whoever says it. A tiny model (`ggml-tiny.bin` in
+`~/.local/share/atoll/whisper/wake/`) listens for the name and the regular
+model writes down what follows; without the tiny one the regular model does
+both, more slowly. Both run as local `whisper-server` processes on 127.0.0.1
+only while hands-free is on. The microphone stays open, shows as
+"Atoll (listening)" behind the privacy dot, and pauses on the lock screen and
+while another app uses the microphone (a call). The audio stays in memory and
+is never written anywhere. If it keeps missing the name, `atollctl voice heard`
+shows how it wrote it down; add that under *Other spellings*.
 
 ## Live activities
 
@@ -771,6 +814,8 @@ and HTTP(S) straight between the two devices. Turn the whole thing off with
 
 Talking to the assistant sends no audio anywhere: the recording is
 transcribed on this machine by whisper.cpp and deleted straight after.
+Hands-free listening is the same, through whisper-server processes bound to
+127.0.0.1.
 
 KDE Connect, the power profile, Night Light and the VPN switch are all local:
 Atoll talks to kdeconnectd, power-profiles-daemon, KWin and NetworkManager on

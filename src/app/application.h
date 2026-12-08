@@ -40,6 +40,8 @@
 #include "system/lockmonitor.h"
 #include "system/phone.h"
 #include "system/quicksettings.h"
+#include "voice/speech.h"
+#include "voice/voicelistener.h"
 #include "system/privacymonitor.h"
 #include "system/visualizer.h"
 
@@ -93,6 +95,10 @@ class Application : public QObject
     Q_PROPERTY(UpdatesService *updates READ updates CONSTANT)
     Q_PROPERTY(ClipboardHistory *clipboard READ clipboard CONSTANT)
     Q_PROPERTY(VoiceInput *voice READ voice CONSTANT)
+    /** Hands-free: listening for the island's name. */
+    Q_PROPERTY(VoiceListener *listener READ listener CONSTANT)
+    /** Speaking answers aloud. */
+    Q_PROPERTY(Speech *speech READ speech CONSTANT)
     Q_PROPERTY(AppVolumes *appVolumes READ appVolumes CONSTANT)
     Q_PROPERTY(PhoneService *phone READ phone CONSTANT)
     Q_PROPERTY(QuickSettings *quick READ quick CONSTANT)
@@ -230,6 +236,14 @@ public:
     {
         return m_voice;
     }
+    Speech *speech() const
+    {
+        return m_speech;
+    }
+    VoiceListener *listener() const
+    {
+        return m_listener;
+    }
     AppVolumes *appVolumes() const
     {
         return m_appVolumes;
@@ -330,6 +344,8 @@ private:
     MeetingWatcher *m_meetings = nullptr;
     LockKeys *m_lockKeys = nullptr;
     AppVolumes *m_appVolumes = nullptr;
+    VoiceListener *m_listener = nullptr;
+    Speech *m_speech = nullptr;
     PhoneService *m_phone = nullptr;
     QuickSettings *m_quick = nullptr;
     SystemMonitor *m_stats = nullptr;

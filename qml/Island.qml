@@ -93,6 +93,265 @@ Item {
     /** What was copied, handed to the assistant along with the next question. */
     property string aiAttachment: ""
 
+    // ---- hands-free ----------------------------------------------------
+    /** The name was heard: show that the island is listening. */
+    property bool voiceShowing: false
+    /** Music paused so the island could hear; played again afterwards. */
+    property bool voicePausedMedia: false
+    /** The assistant was asked by voice: its answers may be followed up by voice. */
+    property bool voiceConversation: false
+
+    function voiceContext() {
+        const current = currentNotification
+        return {
+            aiState: aiActive ? App.ai.state : "",
+            aiBusy: App.ai.busy,
+            choices: aiActive && App.ai.state === "choosing" ? App.ai.choiceOptions : [],
+            alarm: App.activities.front && App.activities.front.state === "alarm",
+            canReply: mode === "notification" && current && (current.canReply ?? false)
+        }
+    }
+
+    function resumeVoiceMedia() {
+        if (voicePausedMedia && hasMedia && !App.media.active.playing) App.media.active.play()
+        voicePausedMedia = false
+    }
+
+    /** "Stop" / "close": quiet, and every open thing put away. */
+    function closeEverything() {
+        App.speech.stop()
+        voiceConversation = false
+        voiceShowing = false
+        App.listener.stopExpecting()
+        if (aiActive) {
+            if (App.ai.state === "permission") App.ai.deny()
+            else if (App.ai.state === "choosing") App.ai.choose("")
+            if (App.ai.busy) App.ai.cancel()
+            App.ai.dismiss()
+        }
+        if (officeActive) App.office.hide()
+        const front = App.activities.front
+        if (front && front.state === "alarm") App.activities.dismiss(front.id)
+        notificationSticky = false
+        notificationTimer.stop()
+        dismissActivity()
+        clipboardOpen = false
+        focusExpanded = false
+        expanded = false
+        resumeVoiceMedia()
+    }
+
+    /** Say something back, when the question came by voice (or always, if wanted). */
+    function speak(text) {
+        if (Cfg.get("tts.enabled", true)) App.speech.say(text)
+    }
+
+    /** Views that "close" or "stop" can put away without the name. */
+    readonly property bool voiceClosable: ["ai", "office", "expanded", "clipboard", "focusDetail"].includes(mode)
+                                          || (mode === "notification" && notificationSticky)
+                                          || (mode === "activity" && (activitySticky || activityHeld))
+    property bool holdingQuickClose: false
+    onVoiceClosableChanged: {
+        if (voiceClosable !== holdingQuickClose) {
+            App.listener.holdQuickClose(voiceClosable)
+            holdingQuickClose = voiceClosable
+        }
+    }
+
+    function voiceSaid(text) {
+        const ctx = voiceContext()
+        const command = App.listener.interpret(text, ctx)
+        voiceShowing = false
+        const media = ["play", "pause", "next", "previous"].includes(command.intent)
+        if (!media) resumeVoiceMedia()
+        else voicePausedMedia = false
+        const front = App.activities.front
+        switch (command.intent) {
+        case "nothing":
+            return
+        case "allow":
+            App.ai.allow(command.remember)
+            return
+        case "deny":
+            App.ai.deny()
+            return
+        case "choose":
+            App.ai.choose(command.id)
+            return
+        case "snooze":
+            App.activities.trigger(front.id, front.source === "reminder" ? "snooze" : "plus1")
+            return
+        case "dismissAlarm":
+            App.activities.dismiss(front.id)
+            return
+        case "close":
+            closeEverything()
+            return
+        case "startOver":
+            App.ai.startOver()
+            return
+        case "background":
+            App.ai.continueInBackground()
+            return
+        case "stopListening":
+            App.listener.setEnabled(false)
+            App.osd.showText("audio-input-microphone-muted", qsTr("Stopped listening"))
+            return
+        case "play":
+            if (hasMedia) App.media.active.play()
+            return
+        case "pause":
+            if (hasMedia) App.media.active.pause()
+            return
+        case "next":
+        case "previous":
+        case "volumeUp":
+        case "volumeDown":
+            runAction(command.intent, "voice")
+            return
+        case "mute":
+            App.toggleMute()
+            return
+        case "timer": {
+            App.timers.start(command.seconds, command.label)
+            const m = Math.floor(command.seconds / 60), sec = command.seconds % 60
+            speak(m > 0 && sec === 0 ? qsTr("Timer set for %n minute(s).", "", m)
+                  : m > 0 ? qsTr("Timer set for %1 minutes and %2 seconds.").arg(m).arg(sec)
+                  : qsTr("Timer set for %n second(s).", "", sec))
+            return
+        }
+        case "cancelTimers":
+            for (const line of App.timers.list().split("\n")) {
+                const id = line.split("\t")[0]
+                if (id.startsWith("timer:")) App.timers.cancel(id)
+            }
+            App.osd.showText("chronometer", qsTr("Timers cancelled"))
+            return
+        case "remind": {
+            const result = App.timers.remind(command.when, command.text)
+            const said = result.startsWith("error") ? qsTr("Could not set that reminder") : qsTr("I'll remind you")
+            App.osd.showText("appointment-reminder", said)
+            speak(said + ".")
+            return
+        }
+        case "dnd":
+            App.notifications.doNotDisturb = command.on
+            return
+        case "ringPhone":
+        case "colorPicker":
+        case "clipboard":
+            runAction(command.intent, "voice")
+            return
+        case "dashboard":
+            expanded = canExpand
+            // Opened by voice, so "close" right after needs no name either.
+            App.listener.expectReply(Cfg.get("voice.followUpSeconds", 8))
+            return
+        case "reply":
+            if (currentNotification) App.notifications.reply(currentNotification.uid ?? 0, command.text)
+            notificationSticky = false
+            notificationTimer.stop()
+            return
+        case "askClipboard": {
+            if (!aiEnabled || locked) return
+            const latest = App.clipboard.recent(1)
+            if (latest.length > 0) {
+                const clip = latest[0].text.length > 12000 ? latest[0].text.slice(0, 12000) + "\n…" : latest[0].text
+                voiceConversation = true
+                App.speech.resetStream()
+                if (!aiActive) App.ai.engage()
+                expanded = false
+                App.ai.ask(command.text + "\n\n" + qsTr("This is what I copied:") + "\n```\n" + clip + "\n```")
+            }
+            return
+        }
+        default: // "ask": a question for the assistant
+            if (!aiEnabled || locked) {
+                App.osd.showText("dialog-question", qsTr("The assistant is not available here"))
+                speak(qsTr("The assistant is not available here."))
+                return
+            }
+            voiceConversation = true
+            App.speech.resetStream()
+            if (!aiActive) App.ai.engage()
+            expanded = false
+            App.ai.ask(command.text)
+        }
+    }
+
+    Connections {
+        target: App.listener
+        function onWoke() {
+            island.voiceShowing = true
+            if (Cfg.get("voice.pauseMedia", true) && island.hasMedia && App.media.active.playing) {
+                App.media.active.pause()
+                island.voicePausedMedia = true
+            }
+        }
+        function onHeard(text) { island.voiceSaid(text) }
+        function onListeningEnded() {
+            island.voiceShowing = false
+            island.resumeVoiceMedia()
+        }
+        function onStateChanged() {
+            // Back to waiting for the name without a command (the big model
+            // did not hear the name after all, or the mic went away).
+            if (island.voiceShowing && ["sleeping", "off", "paused"].includes(App.listener.state)) {
+                island.voiceShowing = false
+                island.resumeVoiceMedia()
+            }
+        }
+    }
+
+    // Questions on screen are answered by voice without the name first; an
+    // answer to a spoken question can be followed up the same way.
+    Connections {
+        target: App.ai
+        function onStateChanged() {
+            const s = App.ai.state
+            const aloud = island.voiceConversation || Cfg.get("tts.always", false)
+            if (!App.ai.engaged) {
+                island.voiceConversation = false
+                App.speech.stop()
+                App.listener.stopExpecting()
+                return
+            }
+            if (aloud && s === "done") {
+                App.speech.streamDone(App.ai.answer)
+            } else if (aloud && s === "failed") {
+                App.speech.say(App.ai.error.length > 0 ? App.ai.error : qsTr("Something went wrong."))
+            } else if (aloud && s === "permission") {
+                const what = App.ai.pendingSummary
+                App.speech.say(qsTr("May I %1? Yes or no.").arg(what.charAt(0).toLowerCase() + what.slice(1)))
+            } else if (aloud && s === "choosing") {
+                const labels = App.ai.choiceOptions.map(o => o.label)
+                const last = labels.pop()
+                App.speech.say(App.ai.choiceQuestion + " "
+                               + (labels.length > 0 ? labels.join(", ") + " " + qsTr("or") + " " + last : last) + "?")
+            }
+            if (!App.listener.enabled) return
+            if (s === "permission" || s === "choosing") {
+                App.listener.expectReply(60)
+            } else if (s === "done" && island.voiceConversation) {
+                App.listener.expectReply(Cfg.get("voice.followUpSeconds", 8))
+            }
+        }
+        function onAnswerChanged() {
+            if ((island.voiceConversation || Cfg.get("tts.always", false)) && App.ai.state !== "done")
+                App.speech.stream(App.ai.answer)
+        }
+        function onConversationChanged() {
+            if (island.voiceConversation || Cfg.get("tts.always", false)) App.speech.resetStream()
+        }
+    }
+    Connections {
+        target: App.activities
+        function onAnnounced(item) {
+            if (App.listener.enabled && App.activities.front && App.activities.front.state === "alarm")
+                App.listener.expectReply(30)
+        }
+    }
+
     /**
      * The assistant has the island to itself while it is in front. It is not
      * one more thing competing for the pill: it was opened deliberately, by a
@@ -148,6 +407,7 @@ Item {
         if (sharing) {
             return "share"
         }
+        if (voiceShowing) return "voice"
         if (clipboardOpen && !locked) return "clipboard"
         if (focusExpanded && !locked) return "focusDetail"
         if (expanded) {
@@ -526,6 +786,8 @@ Item {
                 return activityComponent
             case "clipboard":
                 return clipboardComponent
+            case "voice":
+                return voiceComponent
             case "media":
                 return island.hovered ? mediaHoverComponent : mediaComponent
             default:
@@ -675,8 +937,9 @@ Item {
         App.shell.setKeyboardFocus(targetWindow, aiActive || officeActive)
     }
 
-    Component.onDestruction: if (targetWindow) {
-        App.shell.setKeyboardFocus(targetWindow, false)
+    Component.onDestruction: {
+        if (targetWindow) App.shell.setKeyboardFocus(targetWindow, false)
+        if (holdingQuickClose) App.listener.holdQuickClose(false)
     }
 
     HoverHandler {
@@ -849,6 +1112,12 @@ Item {
             return
         case "dnd":
             App.notifications.doNotDisturb = !App.notifications.doNotDisturb
+            return
+        case "handsFree":
+            App.listener.setEnabled(!App.listener.enabled)
+            App.osd.showText(App.listener.enabled ? "audio-input-microphone-muted" : "audio-input-microphone",
+                             App.listener.enabled ? qsTr("Stopped listening")
+                                                  : qsTr("Listening for “%1”").arg(Cfg.get("voice.wakeName", "Atoll")))
             return
         default:
             console.warn("atoll: unknown action", id)
@@ -1075,6 +1344,11 @@ Item {
     }
 
     Component {
+        id: voiceComponent
+        VoiceView {}
+    }
+
+    Component {
         id: clipboardComponent
         ClipboardView {
             onCloseRequested: island.clipboardOpen = false
@@ -1113,5 +1387,51 @@ Item {
     Component {
         id: officeComponent
         OfficeView {}
+    }
+
+    // ---- "you can answer" ---------------------------------------------
+    // A soft ring in the assistant's colour while the island listens without
+    // waiting for its name: a question is up, or an answer may be followed up.
+    Rectangle {
+        id: talkBackRing
+        readonly property bool on: App.listener.state === "listening" && island.mode !== "voice"
+        anchors.fill: parent
+        radius: island.cornerRadius
+        color: "transparent"
+        border.width: 2
+        border.color: Theme.assistantTint
+        visible: opacity > 0
+        opacity: on ? 0.35 + 0.65 * glow : 0
+        z: 100
+
+        property real glow: 0.5
+        SequentialAnimation on glow {
+            running: talkBackRing.on
+            loops: Animation.Infinite
+            NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutSine }
+            NumberAnimation { to: 0.3; duration: 700; easing.type: Easing.InOutSine }
+        }
+        Behavior on opacity {
+            NumberAnimation { duration: Theme.fast }
+        }
+
+        // A small microphone at the edge, so the ring reads as "talk to me".
+        Rectangle {
+            anchors.right: parent.right
+            anchors.rightMargin: Math.max(6, island.cornerRadius * 0.45)
+            anchors.top: parent.top
+            anchors.topMargin: 4
+            width: 18
+            height: 18
+            radius: 9
+            color: Theme.assistantTint
+
+            IconImage {
+                anchors.centerIn: parent
+                width: 11
+                height: 11
+                names: ["audio-input-microphone-symbolic", "audio-input-microphone"]
+            }
+        }
     }
 }

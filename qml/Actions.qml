@@ -29,6 +29,7 @@ QtObject {
         { id: "officeOrPlayPause", label: qsTr("Claude office, else play / pause"), group: qsTr("Claude"), icon: "office", shortcut: true },
         { id: "assistant", label: qsTr("Ask the assistant"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
         { id: "voice", label: qsTr("Talk to the assistant"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
+        { id: "handsFree", label: qsTr("Hands-free listening on or off"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
         { id: "askClipboard", label: qsTr("Ask about what I copied"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
 
         { id: "playPause", label: qsTr("Play / pause"), group: qsTr("Media"), icon: "playPause", shortcut: true },

@@ -21,6 +21,7 @@
  */
 class ActivityModel;
 class TimerService;
+class VoiceListener;
 
 class IpcService : public QObject, protected QDBusContext
 {
@@ -40,6 +41,10 @@ public:
     Q_INVOKABLE void setDodgeHelper(bool enabled);
 
     /** Where live activities and timers go; both outlive this object. */
+    void setListener(VoiceListener *listener)
+    {
+        m_listener = listener;
+    }
     void setActivities(ActivityModel *activities, TimerService *timers)
     {
         m_activities = activities;
@@ -84,6 +89,8 @@ public Q_SLOTS:
     Q_SCRIPTABLE QString timerList();
     /** A reminder at a time ("15:30", "3pm", "in 20m", "tomorrow 9:00"); answers its id or "error: ...". */
     Q_SCRIPTABLE QString remind(const QString &when, const QString &text);
+    /** Hands-free: "on", "off", "status" or "heard" (the last thing it wrote down). */
+    Q_SCRIPTABLE QString voice(const QString &command);
     Q_SCRIPTABLE void timerCancel(const QString &id);
     /** Offer these files to nearby devices, as if they had been dropped. */
     Q_SCRIPTABLE void share(const QStringList &paths);
@@ -188,6 +195,7 @@ private:
 
     ActivityModel *m_activities = nullptr;
     TimerService *m_timers = nullptr;
+    VoiceListener *m_listener = nullptr;
     bool m_windowActive = false;
     /** -1 until the first island has said what it wants. */
     int m_dodgeHelper = -1;

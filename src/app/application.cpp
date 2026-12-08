@@ -135,8 +135,12 @@ Application::Application(QObject *parent)
     m_meetings = new MeetingWatcher(m_config, m_calendar, m_activities, this);
     m_clipboard = new ClipboardHistory(this);
     m_voice = new VoiceInput(m_config, this);
+    m_listener = new VoiceListener(m_config, m_voice, this);
+    m_speech = new Speech(m_config, this);
+    connect(m_speech, &Speech::speakingChanged, this, [this] { m_listener->setSpeaking(m_speech->speaking()); });
     m_lockKeys = new LockKeys(this);
     m_ipc->setActivities(m_activities, m_timers);
+    m_ipc->setListener(m_listener);
 
     // The island's own small announcements go through its OSD, like Plasma's.
     connect(m_battery, &Battery::pluggedChanged, this, [this](bool plugged) {
@@ -323,6 +327,29 @@ void Application::start()
     m_phone->start();
     m_quick->start();
     m_health->start();
+
+    // Hands-free stays quiet while the screen is locked (by default) and while
+    // anything else has the microphone - a call should not be listened in on.
+    auto lockPause = [this] {
+        m_listener->setPaused(u"locked"_s,
+                              m_lock->locked() && m_config->value(u"voice.pauseWhenLocked"_s, true).toBool());
+    };
+    auto micPause = [this] {
+        bool other = false;
+        for (const QString &user : m_privacy->microphoneUsers()) {
+            other = other || !user.startsWith(u"Atoll"_s);
+        }
+        m_listener->setPaused(u"microphone"_s, other && m_config->value(u"voice.pauseInCalls"_s, true).toBool());
+    };
+    connect(m_lock, &LockMonitor::lockedChanged, this, lockPause);
+    connect(m_privacy, &PrivacyMonitor::microphoneChanged, this, micPause);
+    connect(m_config, &Config::changed, this, [lockPause, micPause] {
+        lockPause();
+        micPause();
+    });
+    lockPause();
+    micPause();
+    m_listener->start();
 }
 
 void Application::onBusMessage(const DBusMessageInfo &message)

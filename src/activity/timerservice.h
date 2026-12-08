@@ -41,7 +41,7 @@ public:
     Q_INVOKABLE void cancel(const QString &id);
     Q_INVOKABLE void extend(const QString &id, int seconds);
     /** One line per timer and reminder, for `atollctl timer list`. */
-    QString list() const;
+    Q_INVOKABLE QString list() const;
 
     /** "15:30", "3pm", "in 20m", "tomorrow 9:00", "2026-12-24 18:00". Answers the id or "error: ...". */
     Q_INVOKABLE QString remind(const QString &when, const QString &label);

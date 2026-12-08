@@ -699,6 +699,15 @@ Item {
                 }
 
                 QuickToggle {
+                    visible: App.voice.available && Cfg.get("voice.toggleInDashboard", true)
+                    icon: [App.listener.enabled ? "audio-input-microphone" : "audio-input-microphone-muted",
+                           "microphone-sensitivity-high"]
+                    label: qsTr("Listen")
+                    checked: App.listener.enabled
+                    onToggled: App.listener.setEnabled(!App.listener.enabled)
+                }
+
+                QuickToggle {
                     visible: App.quick.powerProfile.length > 0 && Cfg.get("toggles.powerProfile", true)
                     icon: [App.quick.powerProfile === "power-saver" ? "battery-profile-powersave"
                            : App.quick.powerProfile === "performance" ? "battery-profile-performance"

@@ -8,6 +8,8 @@
  */
 #include "ipcservice.h"
 
+#include "voice/voicelistener.h"
+
 #include "activity/activitymodel.h"
 #include "activity/timerservice.h"
 #include "ai/screencapture.h"
@@ -141,6 +143,24 @@ void IpcService::activityEnd(const QString &id, const QString &text, bool succee
 QString IpcService::timerStart(const QString &duration, const QString &label)
 {
     return m_timers ? m_timers->startText(duration, label) : u"error: timers are not available"_s;
+}
+
+QString IpcService::voice(const QString &command)
+{
+    if (!m_listener) {
+        return u"error: hands-free is not available"_s;
+    }
+    if (command == u"on"_s || command == u"off"_s) {
+        m_listener->setEnabled(command == u"on"_s);
+        return command;
+    }
+    if (command == u"heard"_s) {
+        return m_listener->lastHeard().isEmpty() ? u"(nothing yet)"_s : m_listener->lastHeard();
+    }
+    if (command == u"status"_s || command.isEmpty()) {
+        return m_listener->error().isEmpty() ? m_listener->state() : m_listener->state() + u": "_s + m_listener->error();
+    }
+    return u"error: on, off, status or heard"_s;
 }
 
 QString IpcService::remind(const QString &when, const QString &text)

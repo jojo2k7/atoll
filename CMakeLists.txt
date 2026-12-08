@@ -146,6 +146,10 @@ qt_add_executable(atoll
 
     src/media/lyricsservice.cpp    src/media/lyricsservice.h
     src/media/appvolumes.cpp       src/media/appvolumes.h
+    src/voice/speech.cpp           src/voice/speech.h
+    src/voice/voicecommands.cpp    src/voice/voicecommands.h
+    src/voice/voicelistener.cpp    src/voice/voicelistener.h
+    src/voice/whisperserver.cpp    src/voice/whisperserver.h
     src/media/audiooutputs.cpp     src/media/audiooutputs.h
 
     src/share/sharecredentials.cpp src/share/sharecredentials.h
@@ -240,6 +244,7 @@ target_include_directories(atoll PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/office
     ${CMAKE_CURRENT_SOURCE_DIR}/src/share
     ${CMAKE_CURRENT_SOURCE_DIR}/src/system
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/voice
     ${CMAKE_CURRENT_SOURCE_DIR}/src/wayland
     ${CMAKE_CURRENT_BINARY_DIR}
 )
@@ -276,6 +281,7 @@ qt_add_qml_module(atoll
         qml/views/AiView.qml
         qml/views/ActivityView.qml
         qml/views/ClipboardView.qml
+        qml/views/VoiceView.qml
         qml/AiGlowWindow.qml
         qml/office/OfficeArt.qml
         qml/office/OfficeView.qml
@@ -607,4 +613,15 @@ if(BUILD_TESTING)
     target_include_directories(atoll-download-test PRIVATE src)
     target_link_libraries(atoll-download-test PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::DBus Qt6::Test)
     add_test(NAME browser-downloads COMMAND atoll-download-test)
+
+    qt_add_executable(atoll-voice-test tests/voicetest.cpp
+        src/voice/speech.cpp           src/voice/speech.h
+        src/voice/voicecommands.cpp    src/voice/voicecommands.h
+        src/voice/whisperserver.cpp    src/voice/whisperserver.h
+        src/activity/activitymodel.cpp src/activity/activitymodel.h
+        src/activity/timerservice.cpp  src/activity/timerservice.h
+        src/config/config.cpp          src/config/config.h)
+    target_include_directories(atoll-voice-test PRIVATE src)
+    target_link_libraries(atoll-voice-test PRIVATE Qt6::Core Qt6::Qml Qt6::Network Qt6::Multimedia Qt6::Test)
+    add_test(NAME voice-commands COMMAND atoll-voice-test)
 endif()

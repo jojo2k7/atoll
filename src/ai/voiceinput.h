@@ -53,6 +53,11 @@ public:
         return !m_command.isEmpty() && !m_model.isEmpty();
     }
     QString missing() const;
+    /** The model push-to-talk uses; hands-free shares it. */
+    QString model() const
+    {
+        return m_model;
+    }
 
     Q_INVOKABLE void start();
     /** Stop recording and transcribe what was said. */

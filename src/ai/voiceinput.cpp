@@ -96,7 +96,7 @@ QString VoiceInput::missing() const
         return tr("pw-record is missing (it comes with PipeWire).");
     }
     if (m_command.isEmpty()) {
-        return tr("whisper.cpp is not installed. It is in the AUR as whisper.cpp.");
+        return tr("whisper.cpp is not installed: pacman -S whisper-cpp.");
     }
     if (m_model.isEmpty()) {
         return tr("No whisper model found. Put a ggml model (ggml-base.bin is a good start) in "

@@ -29,6 +29,7 @@ Usage: atollctl <command> [arguments]
   live end <id> [text]         finish it; `live fail <id> [text]` for a failure
   timer <duration> [label]     start a timer: 10m, 90s, 1h30m or 12:30
   timer list                   list running timers and reminders
+  voice on|off|status|heard     hands-free listening; heard shows what it last wrote down
   remind <when> <text>         a reminder: 15:30, 3pm, in 20m, tomorrow 9:00
   timer cancel <id>            stop one
   share <file> [file...]       offer files to nearby devices
@@ -185,6 +186,14 @@ case "$command" in
                     error:*) exit 1 ;;
                 esac
                 ;;
+        esac
+        ;;
+    voice)
+        result=$(gdbus call --session --dest "$BUS_NAME" --object-path "$OBJECT" \
+            --method "$IFACE.voice" "${1:-status}" | sed -e "s/^('//" -e "s/',)\$//" -e "s/^(\"//" -e "s/\",)\$//")
+        printf '%s\n' "$result"
+        case "$result" in
+            error:*) exit 1 ;;
         esac
         ;;
     remind)

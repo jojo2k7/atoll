@@ -56,6 +56,7 @@ peek: the office opens on press and closes again on release.
 | `voice` | Talk to the assistant: the first press starts listening, the second sends |
 | `timer` | Start a timer of `timers.defaultMinutes` |
 | `clipboard` | Show the last few things copied, from Plasma's clipboard history |
+| `handsFree` | Turn listening for the island's name on or off |
 | `askClipboard` | Open the assistant with the last thing copied attached to the question |
 | `colorPicker` | Pick a colour anywhere on screen; its hex code is copied |
 | `ringPhone` | Make the paired phone ring, through KDE Connect |

@@ -236,13 +236,15 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: prompt.text.length === 0
                     elide: Text.ElideRight
-                    text: App.voice.state === "recording" ? qsTr("Listening…")
+                    text: App.voice.state === "recording" || App.listener.state === "listening" ? qsTr("Listening…")
+                          : App.listener.state === "transcribing" ? qsTr("Writing down what you said…")
                           : App.voice.state === "transcribing" ? qsTr("Writing down what you said…")
                           : App.voice.error.length > 0 ? App.voice.error
                           : view.attachment.length > 0
                             ? qsTr("Ask about “%1”").arg(view.attachment.replace(/\s+/g, " ").trim().slice(0, 40))
                           : qsTr("Ask %1").arg(view.ai.providerLabel)
                     color: App.voice.state === "recording" ? Theme.critical
+                           : App.listener.state === "listening" ? view.tint
                            : view.attachment.length > 0 ? view.tint : Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.size(13)

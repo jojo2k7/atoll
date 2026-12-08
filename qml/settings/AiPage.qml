@@ -389,4 +389,139 @@ SettingsPage {
             last: true
         }
     }
+
+    SettingsGroup {
+        title: qsTr("Hands-free")
+
+        BoolSetting {
+            label: qsTr("Listen for its name")
+            description: qsTr("Say the name, then what you want: \"Atoll, pause the music\", \"Atoll, timer for ten minutes\", \"Atoll, what's the weather in Berlin?\". Yes and no, \"the second one\" and \"stop\" answer whatever the island is asking. The microphone stays open while this is on, but the audio never leaves this computer and is not kept. No voice training is needed: whisper understands any voice.")
+            key: "voice.handsFree"
+            defaultValue: false
+        }
+
+        TextSetting {
+            label: qsTr("Name")
+            description: qsTr("What to call it. Two syllables or more work best; a word you rarely say otherwise works best of all.")
+            key: "voice.wakeName"
+            defaultValue: "Atoll"
+            placeholder: "Atoll"
+        }
+
+        TextSetting {
+            label: qsTr("Other spellings")
+            description: qsTr("If it keeps missing the name, add how it writes it, separated by commas (atollctl voice heard shows the last thing it wrote down).")
+            key: "voice.wakeAliases"
+            defaultValue: ""
+            placeholder: "a toll, atol"
+        }
+
+        NumberSetting {
+            label: qsTr("Follow-up time")
+            description: qsTr("After an answer, how long it keeps listening for the next question without the name.")
+            key: "voice.followUpSeconds"
+            defaultValue: 8
+            from: 0
+            to: 30
+            step: 1
+            suffix: " s"
+        }
+
+        BoolSetting {
+            label: qsTr("Pause music while listening")
+            key: "voice.pauseMedia"
+            defaultValue: true
+        }
+
+        BoolSetting {
+            label: qsTr("Chime when it hears the name")
+            key: "voice.chime"
+            defaultValue: true
+        }
+
+        BoolSetting {
+            label: qsTr("Pause during calls")
+            description: qsTr("Stops listening while any other app uses the microphone.")
+            key: "voice.pauseInCalls"
+            defaultValue: true
+        }
+
+        BoolSetting {
+            label: qsTr("Pause on the lock screen")
+            key: "voice.pauseWhenLocked"
+            defaultValue: true
+        }
+
+        SettingRow {
+            label: qsTr("Answering without the name")
+            description: qsTr("While a ring pulses around the island, it is listening for an answer: yes or no, a choice, a follow-up question. \"Stop\" or \"close\" puts away whatever is open at any time, without the name.")
+            wide: true
+        }
+
+        NumberSetting {
+            label: qsTr("Sensitivity")
+            description: qsTr("How much louder than the room a voice must be. Lower hears quieter speech, higher ignores more background noise.")
+            key: "voice.sensitivityDb"
+            defaultValue: 12
+            from: 6
+            to: 24
+            step: 1
+            suffix: " dB"
+            last: true
+        }
+    }
+
+    SettingsGroup {
+        title: qsTr("Speaking back")
+
+        SettingRow {
+            label: App.speech.available ? (App.speech.engine === "piper" ? qsTr("Piper") : qsTr("espeak-ng"))
+                                        : qsTr("No voice installed")
+            description: App.speech.available
+                         ? (App.speech.engine === "piper"
+                            ? qsTr("A natural voice, made on this computer.")
+                            : qsTr("Instant but robotic. Install piper-tts-bin from the AUR and a voice for a natural one."))
+                         : App.speech.missing
+            wide: true
+
+            PushButton {
+                text: qsTr("Look again")
+                onClicked: App.speech.recheck()
+            }
+        }
+
+        BoolSetting {
+            label: qsTr("Read answers aloud")
+            description: qsTr("Answers to spoken questions, permission prompts and choices are read out, starting with the first sentence while the rest is still being written. Code is left on screen. Say \"stop\" to interrupt.")
+            key: "tts.enabled"
+            defaultValue: true
+        }
+
+        BoolSetting {
+            label: qsTr("Also for typed questions")
+            key: "tts.always"
+            defaultValue: false
+        }
+
+        NumberSetting {
+            label: qsTr("Speed")
+            key: "tts.speed"
+            defaultValue: 1.0
+            from: 0.5
+            to: 2.0
+            step: 0.1
+            suffix: "×"
+        }
+
+        NumberSetting {
+            label: qsTr("Longest answer read out")
+            description: qsTr("Beyond this many characters it says that the rest is on screen.")
+            key: "tts.maxChars"
+            defaultValue: 900
+            from: 100
+            to: 5000
+            step: 100
+            last: true
+        }
+    }
 }

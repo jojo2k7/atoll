@@ -10,6 +10,7 @@
 #include <QMultiHash>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QRegularExpression>
 #include <QTimeZone>
 
 #include <algorithm>
@@ -71,6 +72,23 @@ void CalendarService::applyIntervals()
     // Restart so a changed interval takes effect immediately.
     m_refreshTimer.start();
     m_recomputeTimer.start();
+}
+
+QString CalendarService::findJoinUrl(const QString &text)
+{
+    static const QRegularExpression link(
+        uR"(https?://[^\s"'<>]*?(?:meet\.google\.com|zoom\.us|teams\.microsoft\.com|teams\.live\.com|webex\.com|meet\.jit\.si|whereby\.com|gotomeet\.me|gotomeeting\.com|chime\.aws|bluejeans\.com|jitsi\.[a-z.]+|bigbluebutton\.[a-z.]+)/[^\s"'<>]+)"_s,
+        QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = link.match(text);
+    if (!match.hasMatch()) {
+        return {};
+    }
+    QString url = match.captured(0);
+    // Prose around a link likes to end in punctuation that is not part of it.
+    while (!url.isEmpty() && QStringLiteral(").,;>]").contains(url.back())) {
+        url.chop(1);
+    }
+    return url;
 }
 
 QVariantMap CalendarService::nextEvent() const
@@ -222,6 +240,13 @@ void CalendarService::parseIcs(const QString &calendarName, const QByteArray &da
             current.start = parseIcsDateTime(params, v);
         } else if (propName == u"DTEND"_s) {
             current.end = parseIcsDateTime(params, value.trimmed());
+        } else if (current.joinUrl.isEmpty()
+                   && (propName == u"URL"_s || propName == u"LOCATION"_s || propName == u"DESCRIPTION"_s
+                       || propName == u"CONFERENCE"_s || propName == u"X-GOOGLE-CONFERENCE"_s
+                       || propName == u"X-MICROSOFT-SKYPETEAMSMEETINGURL"_s)) {
+            // Calendars put the call link anywhere: its own property, the
+            // location, or buried in the invitation text.
+            current.joinUrl = findJoinUrl(unescapeText(value));
         }
     }
 }
@@ -486,6 +511,8 @@ void CalendarService::computeUpcoming()
         item[u"startIso"_s] = start.toString(Qt::ISODate);
         item[u"minutesUntil"_s] = minsUntil;
         item[u"calendarName"_s] = ev.calendarName;
+        item[u"joinUrl"_s] = ev.joinUrl;
+        item[u"startMs"_s] = start.toMSecsSinceEpoch();
         result.append(item);
     }
 

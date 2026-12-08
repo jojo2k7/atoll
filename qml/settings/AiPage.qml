@@ -334,4 +334,59 @@ SettingsPage {
             last: true
         }
     }
+
+    SettingsGroup {
+        title: qsTr("Talking to it")
+
+        SettingRow {
+            label: App.voice.available ? qsTr("Ready") : qsTr("Not set up")
+            description: App.voice.available
+                         ? qsTr("Hold the microphone button in the assistant and speak, or bind \"Talk to the assistant\" to a shortcut. Speech is turned into text on this computer by whisper.cpp; no audio leaves it.")
+                         : App.voice.missing
+            wide: true
+
+            PushButton {
+                text: qsTr("Look again")
+                onClicked: App.voice.recheck()
+            }
+        }
+
+        BoolSetting {
+            label: qsTr("Microphone button")
+            key: "ai.voice.enabled"
+            defaultValue: true
+        }
+
+        BoolSetting {
+            label: qsTr("Send straight away")
+            description: qsTr("Off puts what was heard in the box to check first.")
+            key: "ai.voice.autoSend"
+            defaultValue: true
+        }
+
+        TextSetting {
+            label: qsTr("Language")
+            description: qsTr("A language code such as en or de, or auto to let whisper decide.")
+            key: "ai.voice.language"
+            defaultValue: "auto"
+            placeholder: "auto"
+        }
+
+        TextSetting {
+            label: qsTr("Model")
+            description: qsTr("A ggml model file. Empty uses the smallest one found in ~/.local/share/atoll/whisper.")
+            key: "ai.voice.model"
+            defaultValue: ""
+            placeholder: "~/.local/share/atoll/whisper/ggml-base.bin"
+        }
+
+        TextSetting {
+            label: qsTr("whisper.cpp program")
+            description: qsTr("Empty finds whisper-cli on the PATH.")
+            key: "ai.voice.command"
+            defaultValue: ""
+            placeholder: "whisper-cli"
+            last: true
+        }
+    }
 }

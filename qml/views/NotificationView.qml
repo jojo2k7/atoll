@@ -17,9 +17,47 @@ Item {
     readonly property string image: notification.image ?? ""
     readonly property bool hasProgress: (notification.progress ?? -1) >= 0
 
-    signal dismissRequested()
+    /** The window to ask keyboard focus for when replying. */
+    property var keyboardWindow: null
+    property bool replying: false
 
-    implicitHeight: 74
+    /**
+     * The app's own buttons, minus the default (that is a click on the
+     * notification) and the reply (that has a box of its own).
+     */
+    readonly property var buttons: {
+        const flat = notification.actions ?? []
+        const out = []
+        for (let i = 0; i + 1 < flat.length; i += 2) {
+            if (flat[i] !== "default" && flat[i] !== "inline-reply" && flat[i + 1].length > 0) {
+                out.push({ key: flat[i], label: flat[i + 1] })
+            }
+        }
+        return out.slice(0, 3)
+    }
+    readonly property bool canReply: notification.canReply ?? false
+    readonly property bool hasExtras: !App.lock.locked && (buttons.length > 0 || canReply)
+
+    signal dismissRequested()
+    /** Keep it on screen: the user is busy with it. */
+    signal holdRequested()
+
+    function startReply() {
+        replying = true
+        holdRequested()
+        if (keyboardWindow) App.shell.setKeyboardFocus(keyboardWindow, true)
+        replyField.forceActiveFocus()
+    }
+
+    function sendReply() {
+        if (replyField.text.trim().length === 0) return
+        App.notifications.reply(notification.uid ?? 0, replyField.text)
+        dismissRequested()
+    }
+
+    Component.onDestruction: if (replying && keyboardWindow && !App.ai.engaged) App.shell.setKeyboardFocus(keyboardWindow, false)
+
+    implicitHeight: 74 + (hasExtras ? extras.height + 2 : 0)
     implicitWidth: Math.min(Cfg.maxWidth,
                             Math.max(320, layout.implicitWidth + Math.max(34, Theme.edgeInset * 2)))
 
@@ -29,7 +67,8 @@ Item {
         anchors.right: parent.right
         anchors.leftMargin: Math.max(15, Theme.edgeInset)
         anchors.rightMargin: Math.max(15, Theme.edgeInset)
-        anchors.verticalCenter: parent.verticalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 17
         spacing: 12
 
         Item {
@@ -142,6 +181,98 @@ Item {
                 App.notifications.open(view.notification.uid ?? 0)
             }
             view.dismissRequested()
+        }
+    }
+
+    Item {
+        id: extras
+        visible: view.hasExtras
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Math.max(15, Theme.edgeInset) + 52
+        anchors.rightMargin: Math.max(15, Theme.edgeInset)
+        anchors.top: layout.bottom
+        anchors.topMargin: 2
+        height: 30
+
+        Row {
+            visible: !view.replying
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            PillButton {
+                visible: view.canReply
+                height: 26
+                icon: ["mail-reply-sender", "document-send"]
+                label: qsTr("Reply")
+                accented: true
+                onClicked: view.startReply()
+            }
+
+            Repeater {
+                model: view.buttons
+                delegate: PillButton {
+                    id: actionButton
+                    required property var modelData
+                    height: 26
+                    label: actionButton.modelData.label
+                    onClicked: {
+                        App.notifications.invokeAction(view.notification.uid ?? 0, actionButton.modelData.key)
+                        view.dismissRequested()
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            visible: view.replying
+            anchors.fill: parent
+            radius: height / 2
+            color: Qt.rgba(1, 1, 1, 0.08)
+            border.width: 1
+            border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.5)
+
+            TextInput {
+                id: replyField
+                anchors.left: parent.left
+                anchors.right: send.left
+                anchors.leftMargin: 12
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                color: Theme.foreground
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.size(12)
+                clip: true
+                onAccepted: view.sendReply()
+                Keys.onEscapePressed: {
+                    view.replying = false
+                    text = ""
+                }
+            }
+
+            Text {
+                anchors.left: replyField.left
+                anchors.verticalCenter: parent.verticalCenter
+                visible: replyField.text.length === 0
+                text: (view.notification.replyPlaceholder ?? "").length > 0
+                      ? view.notification.replyPlaceholder : qsTr("Write a reply…")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.size(12)
+            }
+
+            RoundButton {
+                id: send
+                anchors.right: parent.right
+                anchors.rightMargin: 3
+                anchors.verticalCenter: parent.verticalCenter
+                width: 24
+                height: 24
+                enabled: replyField.text.trim().length > 0
+                icon: ["go-up", "document-send", "mail-send"]
+                tint: Theme.accent
+                onClicked: view.sendReply()
+            }
         }
     }
 }

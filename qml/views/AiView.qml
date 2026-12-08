@@ -25,6 +25,25 @@ Item {
 
     signal dismissRequested()
 
+    /** Something copied, asked about along with the next question. */
+    property string attachment: ""
+    signal attachmentUsed()
+
+    function askWith(question) {
+        if (attachment.length === 0) {
+            ai.ask(question)
+            return
+        }
+        // Long clips are cut: the question is what matters, and a pasted log
+        // can be megabytes.
+        const clip = attachment.length > 12000 ? attachment.slice(0, 12000) + "\n…" : attachment
+        ai.ask(question + "\n\n" + qsTr("This is what I copied:") + "\n```\n" + clip + "\n```")
+        attachmentUsed()
+    }
+
+    // Closing the assistant mid-sentence throws the sentence away.
+    Component.onDestruction: if (App.voice.state === "recording") App.voice.cancel()
+
     // Hold focus whenever the composer TextInput is not visible
     focus: !composer.visible
     Keys.onEscapePressed: view.dismissRequested()
@@ -161,6 +180,19 @@ Item {
                     }
                 }
 
+                Connections {
+                    target: App.voice
+                    function onTranscribed(text) {
+                        if (Cfg.get("ai.voice.autoSend", true)) {
+                            view.askWith(text)
+                        } else {
+                            prompt.text = text
+                            prompt.cursorPosition = text.length
+                            prompt.forceActiveFocus()
+                        }
+                    }
+                }
+
                 TextInput {
                     id: prompt
                     anchors.left: parent.left
@@ -177,12 +209,14 @@ Item {
                     clip: true
 
                     onAccepted: {
-                        view.ai.ask(text)
+                        view.askWith(text)
                         text = ""
                     }
                     Keys.onEscapePressed: {
-                        // First Escape clears the draft; second dismisses.
-                        if (prompt.text.length === 0) {
+                        // First Escape clears the draft (and the clipping); second dismisses.
+                        if (view.attachment.length > 0 && prompt.text.length === 0) {
+                            view.attachmentUsed()
+                        } else if (prompt.text.length === 0) {
                             view.dismissRequested()
                         } else {
                             prompt.text = ""
@@ -197,10 +231,19 @@ Item {
                 Text {
                     anchors.left: parent.left
                     anchors.leftMargin: 15
+                    anchors.right: actions.left
+                    anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
                     visible: prompt.text.length === 0
-                    text: qsTr("Ask %1").arg(view.ai.providerLabel)
-                    color: Theme.muted
+                    elide: Text.ElideRight
+                    text: App.voice.state === "recording" ? qsTr("Listening…")
+                          : App.voice.state === "transcribing" ? qsTr("Writing down what you said…")
+                          : App.voice.error.length > 0 ? App.voice.error
+                          : view.attachment.length > 0
+                            ? qsTr("Ask about “%1”").arg(view.attachment.replace(/\s+/g, " ").trim().slice(0, 40))
+                          : qsTr("Ask %1").arg(view.ai.providerLabel)
+                    color: App.voice.state === "recording" ? Theme.critical
+                           : view.attachment.length > 0 ? view.tint : Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.size(13)
                 }
@@ -240,6 +283,63 @@ Item {
                         tint: view.ai.shareScreen ? view.tint : Theme.foreground
                         opacity: view.ai.shareScreen ? 1 : 0.6
                         onClicked: view.ai.shareScreen = !view.ai.shareScreen
+                    }
+
+                    // Talk instead of typing: hold to speak and let go to send,
+                    // or tap once to start and once more to stop.
+                    Item {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 26
+                        height: 26
+                        visible: Cfg.get("ai.voice.enabled", true)
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width + 6
+                            height: width
+                            radius: width / 2
+                            color: "transparent"
+                            border.width: 2
+                            border.color: Theme.critical
+                            visible: App.voice.state === "recording"
+
+                            SequentialAnimation on opacity {
+                                running: App.voice.state === "recording"
+                                loops: Animation.Infinite
+                                NumberAnimation { to: 0.25; duration: 600 }
+                                NumberAnimation { to: 1.0; duration: 600 }
+                            }
+                        }
+
+                        RoundButton {
+                            anchors.fill: parent
+                            icon: App.voice.state === "transcribing"
+                                  ? ["view-refresh", "process-working"]
+                                  : ["audio-input-microphone", "microphone-sensitivity-high", "audio-input-microphone-symbolic"]
+                            tint: App.voice.state === "recording" ? Theme.critical : Theme.foreground
+                            opacity: App.voice.available ? 1 : 0.45
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            property real pressedAt: 0
+                            property bool startedHere: false
+                            onPressed: {
+                                pressedAt = Date.now()
+                                startedHere = App.voice.state === "idle"
+                                if (startedHere) {
+                                    App.voice.start()
+                                } else if (App.voice.state === "recording") {
+                                    App.voice.stop()
+                                }
+                            }
+                            // A long press was push-to-talk: letting go is the end of it.
+                            onReleased: if (startedHere && Date.now() - pressedAt > 350
+                                            && App.voice.state === "recording") {
+                                App.voice.stop()
+                            }
+                        }
                     }
 
                     RoundButton {

@@ -22,6 +22,15 @@ Usage: atollctl <command> [arguments]
   action <id>                  run any island action, e.g. assistant, dnd, next
   text <icon> <text>           show a one-line message
   progress <icon> <0-100> <t>  show a progress readout
+  live start <id> <icon> <title> [text]
+                               put a live activity on the island until it ends
+  live update <id> <0-100|-> [text]
+                               move its bar (- leaves it) and/or change its text
+  live end <id> [text]         finish it; `live fail <id> [text]` for a failure
+  timer <duration> [label]     start a timer: 10m, 90s, 1h30m or 12:30
+  timer list                   list running timers and reminders
+  remind <when> <text>         a reminder: 15:30, 3pm, in 20m, tomorrow 9:00
+  timer cancel <id>            stop one
   share <file> [file...]       offer files to nearby devices
   assistant                    open the assistant with an empty box
   ask <question>               put a question to the assistant
@@ -36,6 +45,11 @@ Usage: atollctl <command> [arguments]
 Examples:
   atollctl text drive-harddisk "Backup finished"
   atollctl progress cloud-upload 64 "Uploading"
+  atollctl live start backup drive-harddisk "Backup" "Starting"
+  atollctl live update backup 40 "Photos"
+  atollctl live end backup "Backed up 12 GB"
+  atollctl timer 10m pasta
+  atollctl remind 15:30 call the dentist
   atollctl share ~/Pictures/holiday.jpg
   atollctl ask "why is my laptop fan so loud"
   atollctl screenshot DP-1
@@ -124,6 +138,75 @@ case "$command" in
     progress)
         [ $# -eq 3 ] || { usage; exit 1; }
         call showProgress "$1" "$2" "$3"
+        ;;
+    live)
+        [ $# -ge 2 ] || { usage; exit 1; }
+        verb=$1
+        id=$2
+        shift 2
+        case "$verb" in
+            start)
+                [ $# -ge 2 ] || { usage; exit 1; }
+                call activityStart "$id" "$1" "$2" "${3-}"
+                ;;
+            update)
+                [ $# -ge 1 ] || { usage; exit 1; }
+                case "$1" in
+                    -) percent=-2 ;;
+                    none) percent=-1 ;;
+                    *[!0-9]*|'') echo "atollctl: percent must be 0-100, - or none" >&2; exit 1 ;;
+                    *) percent=$1 ;;
+                esac
+                call activityUpdate "$id" "int32 $percent" "${2-}"
+                ;;
+            end) call activityEnd "$id" "${1-}" true ;;
+            fail) call activityEnd "$id" "${1-}" false ;;
+            *) usage; exit 1 ;;
+        esac
+        ;;
+    timer)
+        [ $# -ge 1 ] || { usage; exit 1; }
+        case "$1" in
+            list)
+                gdbus call --session --dest "$BUS_NAME" --object-path "$OBJECT" \
+                    --method "$IFACE.timerList" | sed "s/^('//; s/',)$//" | sed 's/\\t/\t/g; s/\\n/\n/g'
+                ;;
+            cancel)
+                [ $# -eq 2 ] || { usage; exit 1; }
+                call timerCancel "$2"
+                ;;
+            *)
+                duration=$1
+                shift
+                result=$(gdbus call --session --dest "$BUS_NAME" --object-path "$OBJECT" \
+                    --method "$IFACE.timerStart" "$duration" "$*" | tr -d "(),'")
+                printf '%s\n' "$result"
+                case "$result" in
+                    error:*) exit 1 ;;
+                esac
+                ;;
+        esac
+        ;;
+    remind)
+        [ $# -ge 2 ] || { usage; exit 1; }
+        # "in 20m" and "tomorrow 9:00" are two words that mean one time.
+        case "$1" in
+            in|tomorrow|at)
+                [ $# -ge 3 ] || { usage; exit 1; }
+                when="$1 $2"
+                shift 2
+                ;;
+            *)
+                when=$1
+                shift
+                ;;
+        esac
+        result=$(gdbus call --session --dest "$BUS_NAME" --object-path "$OBJECT" \
+            --method "$IFACE.remind" "$when" "$*" | sed -e "s/^('//" -e "s/',)\$//")
+        printf '%s\n' "$result"
+        case "$result" in
+            error:*) exit 1 ;;
+        esac
         ;;
     ask)
         [ $# -ge 1 ] || { usage; exit 1; }

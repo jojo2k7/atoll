@@ -21,7 +21,7 @@ if(ECM_FOUND)
     set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 endif()
 
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Multimedia Gui GuiPrivate Qml Quick QuickControls2 DBus Svg Network ShaderTools)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Multimedia Gui GuiPrivate Qml Quick QuickControls2 DBus Svg Network ShaderTools Sql)
 find_package(KF6 6.0 REQUIRED COMPONENTS CoreAddons I18n)
 find_package(LayerShellQt REQUIRED)
 
@@ -29,6 +29,8 @@ find_package(LayerShellQt REQUIRED)
 # KGlobalAccel the settings window hides the section and `atollctl action`
 # is the way to bind keys.
 find_package(KF6GlobalAccel 6.0 QUIET)
+# Caps Lock and Num Lock under Wayland, through KWin's keystate protocol.
+find_package(KF6GuiAddons 6.0 QUIET)
 add_feature_info(GlobalShortcuts KF6GlobalAccel_FOUND "system-wide key combinations for the island's actions")
 
 find_package(PkgConfig REQUIRED)
@@ -81,6 +83,15 @@ qt_add_executable(atoll
     src/app/shellwindow.cpp        src/app/shellwindow.h
     src/app/imagestore.cpp         src/app/imagestore.h
 
+    src/activity/activitymodel.cpp src/activity/activitymodel.h
+    src/activity/downloadwatcher.cpp src/activity/downloadwatcher.h
+    src/activity/healthmonitor.cpp src/activity/healthmonitor.h
+    src/activity/jobmonitor.cpp    src/activity/jobmonitor.h
+    src/activity/meetingwatcher.cpp src/activity/meetingwatcher.h
+    src/activity/screenshotwatcher.cpp src/activity/screenshotwatcher.h
+    src/activity/timerservice.cpp  src/activity/timerservice.h
+    src/activity/updatesservice.cpp src/activity/updatesservice.h
+
     src/ai/aiprovider.cpp          src/ai/aiprovider.h
     src/ai/aiservice.cpp           src/ai/aiservice.h
     src/ai/aitools.cpp             src/ai/aitools.h
@@ -94,6 +105,7 @@ qt_add_executable(atoll
     src/ai/permissionbroker.cpp    src/ai/permissionbroker.h
     src/ai/permissionhook.cpp      src/ai/permissionhook.h
     src/ai/screencapture.cpp       src/ai/screencapture.h
+    src/ai/voiceinput.cpp          src/ai/voiceinput.h
 
     src/config/config.cpp          src/config/config.h
 
@@ -108,6 +120,7 @@ qt_add_executable(atoll
     src/dbus/osdmonitor.cpp        src/dbus/osdmonitor.h
     src/dbus/notificationmonitor.cpp src/dbus/notificationmonitor.h
     src/dbus/notificationmodel.cpp src/dbus/notificationmodel.h
+    src/dbus/notificationserver.cpp src/dbus/notificationserver.h
     src/dbus/mprisplayer.cpp       src/dbus/mprisplayer.h
     src/dbus/mprismanager.cpp      src/dbus/mprismanager.h
 
@@ -115,8 +128,13 @@ qt_add_executable(atoll
     src/system/battery.cpp         src/system/battery.h
     src/system/bluetooth.cpp       src/system/bluetooth.h
     src/system/wifi.cpp            src/system/wifi.h
+    src/system/clipboardhistory.cpp src/system/clipboardhistory.h
     src/system/clock.cpp           src/system/clock.h
+    src/system/lamps.cpp           src/system/lamps.h
+    src/system/lockkeys.cpp        src/system/lockkeys.h
     src/system/lockmonitor.cpp     src/system/lockmonitor.h
+    src/system/phone.cpp           src/system/phone.h
+    src/system/quicksettings.cpp   src/system/quicksettings.h
     src/system/privacymonitor.cpp  src/system/privacymonitor.h
     src/system/visualizer.cpp      src/system/visualizer.h
 
@@ -127,6 +145,7 @@ qt_add_executable(atoll
     src/ipc/ipcservice.cpp         src/ipc/ipcservice.h
 
     src/media/lyricsservice.cpp    src/media/lyricsservice.h
+    src/media/appvolumes.cpp       src/media/appvolumes.h
     src/media/audiooutputs.cpp     src/media/audiooutputs.h
 
     src/share/sharecredentials.cpp src/share/sharecredentials.h
@@ -199,10 +218,16 @@ if(KF6GlobalAccel_FOUND)
     target_link_libraries(atoll PRIVATE KF6::GlobalAccel)
 endif()
 
+if(KF6GuiAddons_FOUND)
+    target_compile_definitions(atoll PRIVATE ATOLL_HAVE_GUIADDONS)
+    target_link_libraries(atoll PRIVATE KF6::GuiAddons)
+endif()
+
 # The generated QML type registration includes headers by base name, so every
 # directory holding a QML-exposed type has to be reachable directly.
 target_include_directories(atoll PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/activity
     ${CMAKE_CURRENT_SOURCE_DIR}/src/ai
     ${CMAKE_CURRENT_SOURCE_DIR}/src/app
     ${CMAKE_CURRENT_SOURCE_DIR}/src/calendar
@@ -249,6 +274,8 @@ qt_add_qml_module(atoll
         qml/views/LyricsView.qml
         qml/views/ShareView.qml
         qml/views/AiView.qml
+        qml/views/ActivityView.qml
+        qml/views/ClipboardView.qml
         qml/AiGlowWindow.qml
         qml/office/OfficeArt.qml
         qml/office/OfficeView.qml
@@ -275,6 +302,7 @@ qt_add_qml_module(atoll
         qml/components/Marquee.qml
         qml/components/LevelBar.qml
         qml/components/ProgressRing.qml
+        qml/components/ActivityRow.qml
         qml/components/Spectrum.qml
         qml/components/FocusTile.qml
         qml/components/TransportButton.qml
@@ -282,6 +310,7 @@ qt_add_qml_module(atoll
         qml/components/AudioOutputPicker.qml
         qml/components/AlbumArt.qml
         qml/components/RoundButton.qml
+        qml/components/StatTile.qml
         qml/components/QuickToggle.qml
         qml/components/PillButton.qml
         qml/components/Ripple.qml
@@ -324,6 +353,9 @@ qt_add_qml_module(atoll
         qml/settings/SharingPage.qml
         qml/settings/AiPage.qml
         qml/settings/CalendarPage.qml
+        qml/settings/LampsPage.qml
+        qml/settings/LivePage.qml
+        qml/settings/SystemPage.qml
         qml/settings/SecretField.qml
         qml/settings/AboutPage.qml
     RESOURCES
@@ -336,6 +368,9 @@ qt_add_qml_module(atoll
         data/icons/settings/notifications.svg
         data/icons/settings/calendar.svg
         data/icons/settings/focus.svg
+        data/icons/settings/lamps.svg
+        data/icons/settings/live.svg
+        data/icons/settings/system.svg
         data/icons/settings/controls.svg
         data/icons/settings/assistant.svg
         data/icons/settings/office.svg
@@ -470,6 +505,7 @@ target_link_libraries(atoll PRIVATE
     Qt6::QuickControls2
     Qt6::DBus
     Qt6::Network
+    Qt6::Sql
     Qt6::Svg
     KF6::CoreAddons
     KF6::I18n
@@ -500,6 +536,10 @@ install(DIRECTORY data/kwin/scripts/atoll-dodge
 install(PROGRAMS scripts/claude-office-hooks.py
         DESTINATION ${CMAKE_INSTALL_BINDIR}
         RENAME atoll-claude-hooks)
+# Not into dbus-1/services: Plasma ships a file for the same name there. The
+# install script copies it into the user's own services directory instead.
+install(FILES packaging/org.freedesktop.Notifications.service
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/atoll)
 
 feature_summary(WHAT ALL FATAL_ON_MISSING_REQUIRED_PACKAGES)
 
@@ -541,4 +581,30 @@ if(BUILD_TESTING)
     target_include_directories(atoll-wifi-test PRIVATE src)
     target_link_libraries(atoll-wifi-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME wifi-model COMMAND atoll-wifi-test)
+
+    # Which of the assistant's commands run without asking. Pure string work.
+    qt_add_executable(atoll-permission-test tests/permissiontest.cpp
+        src/ai/permissionbroker.cpp src/ai/permissionbroker.h
+        src/config/config.cpp       src/config/config.h)
+    target_include_directories(atoll-permission-test PRIVATE src)
+    target_link_libraries(atoll-permission-test PRIVATE Qt6::Core Qt6::Qml Qt6::Test)
+    add_test(NAME permission-broker COMMAND atoll-permission-test)
+
+    # Live activities: the model's ordering and lifetimes, timer durations, meeting links.
+    qt_add_executable(atoll-activity-test tests/activitytest.cpp
+        src/activity/activitymodel.cpp src/activity/activitymodel.h
+        src/activity/timerservice.cpp  src/activity/timerservice.h
+        src/calendar/calendarservice.cpp src/calendar/calendarservice.h
+        src/config/config.cpp          src/config/config.h)
+    target_include_directories(atoll-activity-test PRIVATE src)
+    target_link_libraries(atoll-activity-test PRIVATE Qt6::Core Qt6::Qml Qt6::Network Qt6::Multimedia Qt6::Test)
+    add_test(NAME live-activities COMMAND atoll-activity-test)
+
+    qt_add_executable(atoll-download-test tests/downloadtest.cpp
+        src/activity/activitymodel.cpp src/activity/activitymodel.h
+        src/activity/downloadwatcher.cpp src/activity/downloadwatcher.h
+        src/config/config.cpp          src/config/config.h)
+    target_include_directories(atoll-download-test PRIVATE src)
+    target_link_libraries(atoll-download-test PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Network Qt6::DBus Qt6::Test)
+    add_test(NAME browser-downloads COMMAND atoll-download-test)
 endif()

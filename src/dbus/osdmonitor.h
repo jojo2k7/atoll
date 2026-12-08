@@ -69,6 +69,8 @@ public:
     /** Push a synthetic OSD, used by the D-Bus control interface. */
     Q_INVOKABLE void showText(const QString &icon, const QString &text);
     Q_INVOKABLE void showProgress(const QString &icon, int percent, const QString &text);
+    /** One of the island's own announcements: charging, Caps Lock, a headset. -1 means no bar. */
+    void showEvent(const QString &kind, const QString &icon, const QString &label, int percent = -1);
 
 Q_SIGNALS:
     /** A new OSD should be shown. */

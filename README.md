@@ -79,6 +79,14 @@ It also carries the audio output you are listening on, the Bluetooth devices
 and Wi-Fi networks you use, and a **Focus** tile that starts a session with one
 click.
 
+Below the player sit the machine's **CPU, memory and GPU** load with their
+temperatures (sampled only while the dashboard is open; `stats.onPill` puts a
+small line on the resting pill too), a **volume slider for every app** playing
+sound, and your **phone** through KDE Connect with its battery and a *Ring*
+button. The toggle row adds the **power profile**, **Night Light**, your
+**VPN** and a **colour picker** that copies the hex code of any pixel you click.
+Each is switched under *Settings → System & Phone*.
+
 <br>
 
 ## Claude, on your island
@@ -246,8 +254,14 @@ and it does not replace Plasma's OSD:
 - **OSD events** are read by watching the method calls Plasma already sends to
   `org.kde.osdService`. That means hardware keys, third-party mixers and
   Plasma's own applets all reach the island without polling PipeWire.
-- **Notifications** are read the same way, by asking the bus daemon to make
-  Atoll a monitor. Your real daemon — Plasma's, dunst, whatever you run —
+- **Notifications** go straight to Atoll when no other daemon runs (for
+  example after removing Plasma's notifications applet): it owns
+  `org.freedesktop.Notifications`, hands out ids, and emits `ActionInvoked`
+  and `NotificationClosed` from that name, so actions and click-to-open work
+  for every app. It steps aside for a daemon that starts later
+  (`notifications.server`: `auto`, `always` or `never`). Otherwise
+  notifications are read the same way as the OSD, by asking the bus daemon to
+  make Atoll a monitor. Your real daemon — Plasma's, dunst, whatever you run —
   keeps doing its job; Atoll mirrors it. Pairing each observed `Notify` call
   with its reply also recovers the id the daemon handed out, which is what
   makes closing a notification from the island possible.
@@ -451,6 +465,72 @@ has nothing to do with it, so it keeps one colour of its own.
 Turn the whole thing off with **Settings → Assistant → Assistant**, and the
 long press, the glow and every line of it go away.
 
+### Talking to it
+
+Hold the microphone button in the assistant's box and speak; let go and what
+you said is sent. A tap starts listening and a second tap stops, and the
+`voice` action does the same from a shortcut. Speech is turned into text on
+this computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp) - no
+audio leaves it - so it needs `whisper.cpp` from the AUR and a model:
+
+```sh
+mkdir -p ~/.local/share/atoll/whisper
+curl -L -o ~/.local/share/atoll/whisper/ggml-base.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin
+```
+
+The smallest model found there is used; *Settings → Assistant → Talking to
+it* picks another, sets the language, and turns off sending straight away so
+the words land in the box to check first.
+
+## Live activities
+
+Things that are happening right now keep a face on the island until they are
+over. The pill shows the one that matters most - an alarm, then the countdown
+closest to its end, then a progress ring - and the island opens for a few
+seconds when one starts or finishes. Rest the pointer on it to keep it open;
+the dashboard lists them all.
+
+- **Copies and downloads** that Dolphin, Discover and other KDE apps report to
+  Plasma are mirrored from the bus, with a **Show** button when they finish.
+- **Browser downloads**, which Firefox and Chrome never report to Plasma: the
+  downloads folder is watched for their `.part` and `.crdownload` files, and a
+  finished download offers *Open*, *Show*, *Send* and *To phone*.
+- **Timers**, as many as you like: `atollctl timer 10m pasta`, the quick
+  buttons in the dashboard, or the `timer` action. An alarm rings and stays on
+  the island until it is answered with *+1 min*, *Again* or *Stop*.
+- **Reminders** at a time of day: `atollctl remind 15:30 call the dentist`,
+  `remind 3pm …`, `remind in 20m …` or `remind tomorrow 9:00 …`. They stay out
+  of sight until they are due, survive a restart, and offer *In 10 min* and
+  *Done*. `atollctl timer list` shows them alongside the timers.
+- **Screenshots** saved by Spectacle (or into `screenshots.folder`) appear as a
+  thumbnail you can drag straight into a chat or a document, with *Copy*,
+  *Send* (to a nearby device) and *Open*.
+- **Meetings** with a Meet, Zoom, Teams, Webex or Jitsi link get a **Join**
+  button `calendar.joinLeadMinutes` before they start.
+- **System updates**, when `updates.enabled` is on: a count of waiting pacman
+  and AUR updates. *Update* hands the job to the assistant, which still asks
+  before anything runs as root, or opens a terminal.
+- **Calls** to a paired Android phone, through KDE Connect, with a button that
+  silences the ringer. They also show on the lock screen.
+- **Trouble**: a disk nearly full, memory nearly gone, or the CPU or GPU hot
+  for two minutes. Once per problem, and again only after it has cleared.
+- **Rain**, when the weather is on and it is dry now but due within the hour.
+- **Your own scripts**, with `atollctl live` - see [Scripting](#scripting).
+
+The island also announces a few small things through its OSD: the charger
+going in or out, Bluetooth headphones connecting (with their battery level)
+and running low, Caps Lock, the network dropping or coming back, a VPN
+connecting, and the phone running low. Each has a switch under *Settings →
+Live Activities* or *System & Phone*. The `clipboard` action shows the last
+few entries of Plasma's clipboard history; pick one to put it back on the
+clipboard, and `askClipboard` hands the latest one to the assistant with your
+next question.
+
+When Atoll is the notification server, notifications show the app's own
+buttons, and messengers that support it (KDE's `inline-reply`) get a **Reply**
+box right on the island.
+
 ## Focus sessions
 
 Atoll includes a configurable focus timer with looping local audio, gentle
@@ -523,6 +603,11 @@ general purpose heads-up display for your own scripts:
 ```sh
 atollctl text drive-harddisk "Backup finished"
 atollctl progress cloud-upload 64 "Uploading"
+atollctl live start backup drive-harddisk "Backup" "Starting"
+atollctl live update backup 40 "Photos"
+atollctl live end backup "Backed up 12 GB"
+atollctl timer 10m pasta
+atollctl remind tomorrow 9:00 water the plants
 atollctl share ~/Pictures/holiday.jpg
 atollctl ask "why is my laptop fan so loud"
 atollctl screenshot DP-1
@@ -532,6 +617,13 @@ atollctl toggle
 atollctl dismiss
 atollctl settings
 ```
+
+`atollctl live` is for anything that takes a while. `start` puts it on the
+island with an icon and a title, `update` moves its bar (`-` leaves the bar
+alone, `none` removes it) and changes its second line, and `end` or `fail`
+finishes it. The id is yours: any script that knows it can update the same
+activity, and one that is never ended is cleared after half an hour without
+news.
 
 `atollctl dismiss` closes whatever has the island's attention - the assistant,
 a notification sitting there waiting to be read - and leaves it at rest.
@@ -656,7 +748,7 @@ is listed here, and each one is off unless the thing that needs it is on.
   every 15 minutes a forecast request to `api.open-meteo.com` carrying a
   latitude and longitude. Set `weather.latitude` and `weather.longitude` and
   that is all; without them your rough position is looked up once per start
-  from your IP address at `ipwho.is`.
+  from your IP address at `ipwho.is`. Rain alerts ride on the same request.
 - **The assistant**, and only while you are asking it something: your question
   goes to the service you connected it to, and nothing goes anywhere while it
   sits idle. A picture of your screen goes with it only when you asked for one,
@@ -670,6 +762,46 @@ uses the account you signed that client in with. Turn the assistant off under
 Sharing is local traffic only: a multicast announcement on `224.0.0.167:53317`
 and HTTP(S) straight between the two devices. Turn the whole thing off with
 `"modules": { "sharing": false }` and Atoll stops listening and announcing.
+
+- **System updates**, only while `updates.enabled` is on (it is off by
+  default): every `updates.intervalHours`, `checkupdates` syncs a throwaway
+  copy of the package databases from your pacman mirrors, and with paru or yay
+  installed `-Qua` asks the AUR about foreign packages. Nothing is installed
+  without you pressing *Update*.
+
+Talking to the assistant sends no audio anywhere: the recording is
+transcribed on this machine by whisper.cpp and deleted straight after.
+
+KDE Connect, the power profile, Night Light and the VPN switch are all local:
+Atoll talks to kdeconnectd, power-profiles-daemon, KWin and NetworkManager on
+the D-Bus, and they do whatever networking they do themselves.
+
+Lamps are the last, and only on your own network: with `lamps.enabled` on,
+Atoll sends small HTTP requests to the Zigbeeee bridge at `lamps.url`
+(`127.0.0.1:8080` by default) and nowhere else.
+
+## Lamps
+
+With a Zigbeeee bridge (a self-hosted Zigbee controller with an effects API) running, the room reacts to the desktop
+(*Settings -> Lamps*, or `lamps.*` in the config):
+
+| Event | Lamps |
+|---|---|
+| Notification | One flash in the app's colour (Discord blurple, WhatsApp green, ...), else the colour of its picture. Silent under Do not disturb. |
+| Urgent notification | Three flashes in `lamps.criticalColor`. |
+| Music playing | The dominant colour of the album art, fading with each track; back to normal `lamps.musicReleaseDelay` seconds after pausing. |
+| Camera live (or mic, with `"onAir": "any"`) | `lamps.onAirColor` over everything else, until it stops. |
+
+Atoll only says what happened; the bridge remembers how the lamps looked and
+restores every lamp exactly afterwards. Effects never switch on lamps that are
+off (`lamps.onlyIfOn`), and changing the lamps by hand in Zigbeeee cancels the
+current colour layers instead of fighting you. `lamps.target` is a Zigbeeee
+group name (one broadcast, so every lamp changes at the same instant), a
+device name, `group:<id>` or an IEEE address.
+
+```json
+"lamps": { "enabled": true, "target": "Ceiling", "appColors": { "Thunderbird": "#ffffff" } }
+```
 
 ## Troubleshooting
 
@@ -686,9 +818,13 @@ do not.
 
 ## Known limitations
 
-- Notification **actions** are best effort. As a bus observer Atoll can
-  re-broadcast `ActionInvoked`, but senders that filter on the daemon's bus
-  name will ignore it.
+- While another daemon is running, notification **actions** are best effort
+  (as Atoll's own daemon they always work). As a bus observer Atoll can ask
+  Plasma's daemon to invoke one on its behalf and re-broadcast `ActionInvoked`
+  where that is not available; senders that filter on the daemon's bus name
+  will ignore both. Clicking a notification therefore also resolves the app
+  from its desktop entry - or from its name - and raises it directly, which
+  covers most senders even when the action itself goes nowhere.
 - One island process per session. It serves every output you asked for; a
   second instance refuses to start.
 - Staying on the lock screen only works on KWin, and only for an installed

@@ -157,11 +157,40 @@ bool NotificationMonitor::handleMessage(const DBusMessageInfo &message)
     if (message.member != u"Notify"_s || message.arguments.size() < 8) {
         return true;
     }
-    if (!m_config->value(u"modules.notifications"_s, true).toBool()) {
+
+    NotificationData data;
+    if (!build(message.arguments, &data)) {
         return true;
     }
 
-    const QVariantList &a = message.arguments;
+    if (m_config->value(u"notifications.trackIds"_s, true).toBool() && message.serial != 0) {
+        m_pending.insert(message.serial, PendingCall{message.sender, data.uid});
+        // Never let unanswered calls pile up.
+        if (m_pending.size() > 64) {
+            m_pending.erase(m_pending.begin());
+        }
+    }
+
+    Q_EMIT posted(data);
+    return true;
+}
+
+void NotificationMonitor::ingest(const QVariantList &notifyArguments, quint32 daemonId)
+{
+    NotificationData data;
+    if (notifyArguments.size() < 8 || !build(notifyArguments, &data)) {
+        return;
+    }
+    data.daemonId = daemonId;
+    Q_EMIT posted(data);
+}
+
+bool NotificationMonitor::build(const QVariantList &a, NotificationData *out)
+{
+    if (!m_config->value(u"modules.notifications"_s, true).toBool()) {
+        return false;
+    }
+
     NotificationData data;
     data.uid = m_nextUid++;
     data.appName = a.at(0).toString();
@@ -179,7 +208,7 @@ bool NotificationMonitor::handleMessage(const DBusMessageInfo &message)
     for (const QString &pattern : ignored) {
         if (pattern.compare(data.appName, Qt::CaseInsensitive) == 0
             || (!data.desktopEntry.isEmpty() && pattern.compare(data.desktopEntry, Qt::CaseInsensitive) == 0)) {
-            return true;
+            return false;
         }
     }
 
@@ -187,17 +216,11 @@ bool NotificationMonitor::handleMessage(const DBusMessageInfo &message)
     data.category = hints.value(u"category"_s).toString();
     data.transient = hints.value(u"transient"_s).toBool();
     data.resident = hints.value(u"resident"_s).toBool();
+    data.replyPlaceholder = hints.value(u"x-kde-reply-placeholder-text"_s).toString();
+    data.replySubmit = hints.value(u"x-kde-reply-submit-button-text"_s).toString();
     data.progress = hints.contains(u"value"_s) ? hints.value(u"value"_s).toInt() : -1;
     data.imageUrl = extractImage(hints, data.uid, &data.accent);
 
-    if (m_config->value(u"notifications.trackIds"_s, true).toBool() && message.serial != 0) {
-        m_pending.insert(message.serial, PendingCall{message.sender, data.uid});
-        // Never let unanswered calls pile up.
-        if (m_pending.size() > 64) {
-            m_pending.erase(m_pending.begin());
-        }
-    }
-
-    Q_EMIT posted(data);
+    *out = data;
     return true;
 }

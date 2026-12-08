@@ -33,6 +33,10 @@ Window {
           words: "music player spotify lyrics visualizer cava album cover" },
         { key: "notifications", file: "NotificationsPage.qml", title: qsTr("Notifications"), glyph: "notifications", tint: "#ff453a", group: qsTr("Activities"),
           words: "do not disturb dnd timeout apps actions" },
+        { key: "live", file: "LivePage.qml", title: qsTr("Live Activities"), glyph: "live", tint: "#34c759", group: qsTr("Activities"),
+          words: "timer alarm countdown copy download job screenshot meeting join zoom reminder remind browser firefox chrome rain weather meet teams updates pacman aur charger caps lock num bluetooth headphones battery clipboard" },
+        { key: "system", file: "SystemPage.qml", title: qsTr("System & Phone"), glyph: "system", tint: "#64d2ff", group: qsTr("Activities"),
+          words: "cpu ram memory gpu stats temperature disk full health power profile night light vpn colour color picker volume app mixer kde connect phone ring call battery network offline" },
         { key: "calendar", file: "CalendarPage.qml", title: qsTr("Calendar"), glyph: "calendar", tint: "#ff9f0a", group: qsTr("Activities"),
           words: "ics google icloud events meeting" },
         { key: "focus", file: "FocusPage.qml", title: qsTr("Focus"), glyph: "focus", tint: "#5e5ce6", group: qsTr("Activities"),
@@ -42,6 +46,8 @@ Window {
           words: "click middle right scroll hover hold long press shortcut hotkey keyboard behaviour behavior mouse" },
         { key: "sharing", file: "SharingPage.qml", title: qsTr("Sharing"), glyph: "sharing", tint: "#32ade6", group: qsTr("Interaction"),
           words: "localsend airdrop files drop send receive" },
+        { key: "lamps", file: "LampsPage.qml", title: qsTr("Lamps"), glyph: "lamps", tint: "#ffd60a", group: qsTr("Interaction"),
+          words: "zigbee zigbeeee bridge light lamp bulb flash colour color room" },
 
         { key: "ai", file: "AiPage.qml", title: qsTr("Assistant"), glyph: "assistant", tint: "#2fb7c9", group: qsTr("Claude"),
           words: "ai claude gemini openrouter model api key permissions glow screenshot" },
@@ -385,6 +391,11 @@ Window {
             to: 1
             duration: 140
             easing.type: Easing.OutCubic
+        }
+
+        AboutPage {
+            anchors.fill: parent
+            visible: root.current === 10
         }
     }
 }

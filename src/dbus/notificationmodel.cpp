@@ -6,6 +6,7 @@
 
 #include "app/imagestore.h"
 #include "config/config.h"
+#include "notificationserver.h"
 #include "system/appactivator.h"
 
 #include <QDBusConnection>
@@ -108,6 +109,11 @@ QVariantMap NotificationModel::toMap(const NotificationData &data) const
         {u"category"_s, data.category},
         {u"accent"_s, data.accent.isValid() ? QVariant::fromValue(data.accent) : QVariant()},
         {u"transient"_s, data.transient},
+        // Replying needs the daemon's name on the bus, so it is only offered
+        // while Atoll is the daemon.
+        {u"canReply"_s, data.actions.contains(u"inline-reply"_s) && m_server && m_server->isActive()},
+        {u"replyPlaceholder"_s, data.replyPlaceholder},
+        {u"replySubmit"_s, data.replySubmit},
         {u"timestamp"_s, data.timestamp},
     };
 }
@@ -231,7 +237,9 @@ void NotificationModel::dismiss(quint64 uid)
 void NotificationModel::close(quint64 uid)
 {
     const int row = indexOfUid(uid);
-    if (row >= 0 && m_items.at(row).daemonId != 0) {
+    if (row >= 0 && m_items.at(row).daemonId != 0 && m_server && m_server->isActive()) {
+        m_server->dismiss(m_items.at(row).daemonId);
+    } else if (row >= 0 && m_items.at(row).daemonId != 0) {
         auto message = QDBusMessage::createMethodCall(u"org.freedesktop.Notifications"_s,
                                                       u"/org/freedesktop/Notifications"_s,
                                                       u"org.freedesktop.Notifications"_s,
@@ -264,6 +272,12 @@ bool NotificationModel::invokeAction(quint64 uid, const QString &actionKey)
         return false;
     }
 
+    if (m_server && m_server->isActive()) {
+        m_server->invokeAction(m_items.at(row).daemonId, actionKey, m_items.at(row).resident);
+        dismiss(uid);
+        return true;
+    }
+
     auto signal = QDBusMessage::createSignal(u"/org/freedesktop/Notifications"_s,
                                              u"org.freedesktop.Notifications"_s,
                                              u"ActionInvoked"_s);
@@ -271,6 +285,17 @@ bool NotificationModel::invokeAction(quint64 uid, const QString &actionKey)
     const bool sent = QDBusConnection::sessionBus().send(signal);
     dismiss(uid);
     return sent;
+}
+
+bool NotificationModel::reply(quint64 uid, const QString &text)
+{
+    const int row = indexOfUid(uid);
+    if (row < 0 || m_items.at(row).daemonId == 0 || !m_server || !m_server->isActive() || text.trimmed().isEmpty()) {
+        return false;
+    }
+    m_server->reply(m_items.at(row).daemonId, text);
+    dismiss(uid);
+    return true;
 }
 
 void NotificationModel::open(quint64 uid)
@@ -285,7 +310,16 @@ void NotificationModel::open(quint64 uid)
     // the same object, and InvokeAction makes *it* emit ActionInvoked from its
     // well-known name - which senders accept, unlike a re-broadcast of ours.
     bool handedToSender = false;
-    if (item.daemonId != 0 && item.actions.contains(u"default"_s)) {
+    if (item.daemonId != 0 && m_server && m_server->isActive()) {
+        // We are the daemon: the sender hears it from the right name. Without
+        // a default action this still tells it the popup is done.
+        if (item.actions.contains(u"default"_s)) {
+            m_server->invokeAction(item.daemonId, u"default"_s, item.resident);
+        } else {
+            m_server->dismiss(item.daemonId);
+        }
+        handedToSender = true;
+    } else if (item.daemonId != 0 && item.actions.contains(u"default"_s)) {
         auto message = QDBusMessage::createMethodCall(u"org.freedesktop.Notifications"_s,
                                                       u"/org/freedesktop/Notifications"_s,
                                                       u"org.kde.Notifications"_s,

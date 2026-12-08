@@ -206,6 +206,14 @@ void OsdMonitor::showText(const QString &icon, const QString &text)
     emitEvent(u"text"_s, icon, text, -1, 100);
 }
 
+void OsdMonitor::showEvent(const QString &kind, const QString &icon, const QString &label, int percent)
+{
+    if (!m_config->value(u"modules.osd"_s, true).toBool()) {
+        return;
+    }
+    emitEvent(kind, icon, label, percent < 0 ? -1 : qBound(0, percent, 100), 100);
+}
+
 void OsdMonitor::showProgress(const QString &icon, int percent, const QString &text)
 {
     emitEvent(u"progress"_s, icon, text, qBound(0, percent, 100), 100);

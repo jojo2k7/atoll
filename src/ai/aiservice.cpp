@@ -929,8 +929,9 @@ void AiService::onTurnEnded(const QString &stopReason,
                             const QJsonArray &raw)
 {
     if (qEnvironmentVariableIntValue("ATOLL_DEBUG_AI") > 0) {
-        qWarning("atoll: ai turn ended: %s (%d tool call(s), %d raw block(s))",
-                 qUtf8Printable(stopReason), calls.size(), raw.size());
+        qWarning("atoll: ai turn ended: %s (%lld tool call(s), %lld raw block(s))",
+                 qUtf8Printable(stopReason), static_cast<long long>(calls.size()),
+                 static_cast<long long>(raw.size()));
     }
     if (m_testing) {
         m_testing = false;

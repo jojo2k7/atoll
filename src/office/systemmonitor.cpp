@@ -307,13 +307,31 @@ void SystemMonitor::readAmdGpu()
             total = totalFile.readAll().trimmed().toLongLong();
         }
 
+        // amdgpu publishes its sensors through hwmon: the edge temperature in
+        // millidegrees, the power draw in microwatts.
+        double temp = 0.0;
+        double power = 0.0;
+        const QDir hwmonRoot(devicePath + u"/hwmon"_s);
+        for (const QString &hwmon : hwmonRoot.entryList({u"hwmon*"_s}, QDir::Dirs)) {
+            QFile tempFile(hwmonRoot.filePath(hwmon) + u"/temp1_input"_s);
+            if (tempFile.open(QIODevice::ReadOnly)) {
+                temp = tempFile.readAll().trimmed().toDouble() / 1000.0;
+            }
+            for (const QString &name : {u"/power1_average"_s, u"/power1_input"_s}) {
+                QFile powerFile(hwmonRoot.filePath(hwmon) + name);
+                if (power <= 0 && powerFile.open(QIODevice::ReadOnly)) {
+                    power = powerFile.readAll().trimmed().toDouble() / 1'000'000.0;
+                }
+            }
+        }
+
         QVariantMap gpu;
         gpu[u"name"_s] = u"AMD GPU"_s;
         gpu[u"util"_s] = util;
         gpu[u"memUsed"_s] = used;
         gpu[u"memTotal"_s] = total;
-        gpu[u"temp"_s] = 0.0;
-        gpu[u"power"_s] = 0.0;
+        gpu[u"temp"_s] = temp;
+        gpu[u"power"_s] = power;
         gpu[u"fan"_s] = 0.0;
         m_gpu = gpu;
         return;

@@ -32,7 +32,7 @@ QString primarySocketPath();
 
 /**
  * Every office socket that currently exists: the primary one first, then
- * whatever `QDir` finds under `/run/user/*\/atoll/claude.sock`, deduplicated.
+ * whatever `QDir` finds under `/run/user/<uid>/atoll/claude.sock`, deduplicated.
  * A hook running as root has no primary of its own but still reaches the
  * user's island through this list.
  */

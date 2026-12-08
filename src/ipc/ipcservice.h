@@ -19,6 +19,9 @@
  * makes the island usable as a general purpose heads-up display for scripts,
  * hotkeys and other desktop tooling - not just for the events it watches.
  */
+class ActivityModel;
+class TimerService;
+
 class IpcService : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -35,6 +38,13 @@ public:
 
     /** Load the KWin helper while the island dodges windows, unload it otherwise. */
     Q_INVOKABLE void setDodgeHelper(bool enabled);
+
+    /** Where live activities and timers go; both outlive this object. */
+    void setActivities(ActivityModel *activities, TimerService *timers)
+    {
+        m_activities = activities;
+        m_timers = timers;
+    }
 
     /** Claim the bus name. Returns false if another instance already has it. */
     bool registerOnBus();
@@ -59,6 +69,22 @@ public Q_SLOTS:
     Q_SCRIPTABLE void toggle();
     Q_SCRIPTABLE void showText(const QString &icon, const QString &text);
     Q_SCRIPTABLE void showProgress(const QString &icon, int percent, const QString &text);
+    /**
+     * A live activity owned by a script: it stays on the island until ended,
+     * and can be updated as often as the script likes. `id` is the script's
+     * own name for it; the same id from two scripts is the same activity.
+     */
+    Q_SCRIPTABLE void activityStart(const QString &id, const QString &icon, const QString &title,
+                                    const QString &text);
+    /** `percent` 0-100, -1 for no bar, -2 to leave it as it is; empty text keeps the text. */
+    Q_SCRIPTABLE void activityUpdate(const QString &id, int percent, const QString &text);
+    Q_SCRIPTABLE void activityEnd(const QString &id, const QString &text, bool succeeded);
+    /** Start a timer ("10m", "90s", "1h30m", "12:30"); answers its id or "error: ...". */
+    Q_SCRIPTABLE QString timerStart(const QString &duration, const QString &label);
+    Q_SCRIPTABLE QString timerList();
+    /** A reminder at a time ("15:30", "3pm", "in 20m", "tomorrow 9:00"); answers its id or "error: ...". */
+    Q_SCRIPTABLE QString remind(const QString &when, const QString &text);
+    Q_SCRIPTABLE void timerCancel(const QString &id);
     /** Offer these files to nearby devices, as if they had been dropped. */
     Q_SCRIPTABLE void share(const QStringList &paths);
     /** Open the assistant with an empty box, as a long press does. */
@@ -160,6 +186,8 @@ private:
     QString park(const QString &kind);
     void sendReply(const QString &token, const QString &value);
 
+    ActivityModel *m_activities = nullptr;
+    TimerService *m_timers = nullptr;
     bool m_windowActive = false;
     /** -1 until the first island has said what it wants. */
     int m_dodgeHelper = -1;

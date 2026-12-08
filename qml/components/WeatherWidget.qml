@@ -55,6 +55,34 @@ Item {
         }
     }
 
+    readonly property bool rainAlerts: Cfg.get("weather.rainAlerts", true)
+
+    /**
+     * Dry now and wet within the hour: worth a word before the washing is
+     * out or the bike is taken. Said once, not again for two hours.
+     */
+    function checkRain(current, slots) {
+        if (!rainAlerts || !slots || !slots.precipitation || (current.precipitation ?? 0) > 0.1) {
+            return
+        }
+        const amounts = slots.precipitation
+        for (let i = 1; i < amounts.length; i++) {
+            if ((amounts[i] ?? 0) >= 0.2) {
+                const minutes = i * 15
+                App.activities.notice("rain", {
+                    source: "weather",
+                    icon: "weather-showers",
+                    title: qsTr("Rain soon"),
+                    text: minutes <= 15 ? qsTr("Starting in the next 15 minutes")
+                                        : qsTr("Expected in about %1 minutes").arg(minutes),
+                    state: "done",
+                    actions: []
+                }, 20000, 2 * 60 * 60 * 1000)
+                return
+            }
+        }
+    }
+
     /** WMO weather code to freedesktop icon names, most specific first. */
     function icons(code, isDay) {
         const night = isDay ? "" : "-night"
@@ -70,7 +98,8 @@ Item {
 
     function fetchWeather(lat, lon) {
         const url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon
-                    + "&current=temperature_2m,weather_code,is_day&timezone=auto"
+                    + "&current=temperature_2m,weather_code,is_day,precipitation&timezone=auto"
+                    + (root.rainAlerts ? "&minutely_15=precipitation&forecast_minutely_15=5" : "")
                     + (root.fahrenheit ? "&temperature_unit=fahrenheit" : "")
         const req = new XMLHttpRequest()
         req.open("GET", url, true)
@@ -79,9 +108,11 @@ Item {
                 return
             }
             try {
-                const current = JSON.parse(req.responseText).current
+                const reply = JSON.parse(req.responseText)
+                const current = reply.current
                 root.temperature = Math.round(current.temperature_2m) + (root.fahrenheit ? "°F" : "°C")
                 root.iconNames = root.icons(current.weather_code, current.is_day)
+                root.checkRain(current, reply.minutely_15)
             } catch (e) {
                 console.warn("atoll: weather reply could not be read:", e)
             }

@@ -121,7 +121,27 @@ QVariantMap Config::defaults()
     "maxBodyLines": 3,
     "dnd": false,
     "showActions": true,
-    "openOnClick": true
+    "openOnClick": true,
+    "server": "auto"
+  },
+  "lamps": {
+    "enabled": false,
+    "url": "http://127.0.0.1:8080",
+    "target": "Ceiling",
+    "onlyIfOn": true,
+    "notifications": true,
+    "notificationColor": "auto",
+    "fallbackColor": "#5aa2ff",
+    "criticalColor": "#ff2d55",
+    "flashCount": 1,
+    "flashBrightness": 0,
+    "ignoredApps": [],
+    "appColors": {},
+    "music": true,
+    "musicTransition": 1.5,
+    "musicReleaseDelay": 8,
+    "onAir": "camera",
+    "onAirColor": "#ff3b30"
   },
   "media": {
     "hoverWidth": 360,

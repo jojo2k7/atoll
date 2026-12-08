@@ -35,13 +35,30 @@ Item {
     // The view is built fresh each time the island opens, which makes it the
     // natural moment to catch up on whatever BlueZ and NetworkManager have
     // been doing.
+    readonly property bool showStats: Cfg.get("stats.inDashboard", true)
+    readonly property bool showAppVolumes: Cfg.get("audio.appVolumes", true)
+
     Component.onCompleted: {
         App.bluetooth.refresh()
         App.wifi.refresh()
+        App.quick.refresh()
+        App.phone.refresh()
+        // Sampling and the pactl subscription run only while this is open.
+        if (showStats) App.stats.hold(true)
+        if (showAppVolumes) App.appVolumes.hold(true)
     }
     // The dashboard is what keeps NetworkManager watched; once it folds away
     // nothing shows Wi-Fi state, so the poll and the bus subscription go too.
-    Component.onDestruction: App.wifi.stopPolling()
+    Component.onDestruction: {
+        App.wifi.stopPolling()
+        if (showStats) App.stats.hold(false)
+        if (showAppVolumes) App.appVolumes.hold(false)
+    }
+
+    function sizeText(bytes) {
+        const gb = bytes / (1024 * 1024 * 1024)
+        return gb >= 10 ? Math.round(gb) + " GB" : gb.toFixed(1) + " GB"
+    }
 
     implicitWidth: Cfg.expandedWidth
     /**
@@ -212,6 +229,67 @@ Item {
             AudioOutputPicker {
                 width: parent.width
                 visible: !view.showingCalendar && !App.lock.locked
+            }
+
+            // ---- live activities ----------------------------------------------
+            // What is happening right now, a timer one tap away, and the
+            // updates waiting - the dashboard's version of the pop-up.
+            Rectangle {
+                id: activitiesCard
+                visible: !view.showingCalendar && !App.lock.locked && Cfg.get("activities.inDashboard", true)
+                width: parent.width
+                height: visible ? activitiesColumn.implicitHeight + 20 : 0
+                radius: 16
+                color: Theme.tint(0.06)
+                clip: true
+
+                Column {
+                    id: activitiesColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 8
+
+                    Repeater {
+                        model: App.activities.items.slice(0, 4)
+                        delegate: ActivityRow {
+                            required property var modelData
+                            activity: modelData
+                        }
+                    }
+
+                    Row {
+                        spacing: 6
+
+                        IconImage {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            names: ["chronometer", "alarm-symbolic", "clock"]
+                        }
+
+                        Repeater {
+                            model: Cfg.get("timers.presets", [1, 5, 10, 25])
+                            delegate: PillButton {
+                                required property var modelData
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 24
+                                label: qsTr("%1 min").arg(modelData)
+                                onClicked: App.timers.start(modelData * 60, "")
+                            }
+                        }
+
+                        PillButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: App.updates.count > 0
+                            height: 24
+                            icon: ["system-software-update"]
+                            label: qsTr("%n update(s)", "", App.updates.count)
+                            onClicked: App.updates.updateRequested(App.updates.count)
+                        }
+                    }
+                }
             }
 
             // ---- now playing --------------------------------------------------
@@ -621,6 +699,44 @@ Item {
                 }
 
                 QuickToggle {
+                    visible: App.quick.powerProfile.length > 0 && Cfg.get("toggles.powerProfile", true)
+                    icon: [App.quick.powerProfile === "power-saver" ? "battery-profile-powersave"
+                           : App.quick.powerProfile === "performance" ? "battery-profile-performance"
+                           : "battery-profile-balanced", "preferences-system-power-management"]
+                    label: App.quick.powerProfile === "power-saver" ? qsTr("Saver")
+                           : App.quick.powerProfile === "performance" ? qsTr("Boost") : qsTr("Balanced")
+                    checked: App.quick.powerProfile !== "balanced"
+                    onToggled: App.quick.cycleProfile()
+                }
+
+                QuickToggle {
+                    visible: App.quick.nightLightAvailable && Cfg.get("toggles.nightLight", true)
+                    icon: [App.quick.nightLightOn ? "redshift-status-on" : "redshift-status-off",
+                           "preferences-desktop-display-nightcolor", "weather-clear-night"]
+                    label: qsTr("Night Light")
+                    checked: App.quick.nightLightOn
+                    onToggled: App.quick.toggleNightLight()
+                }
+
+                QuickToggle {
+                    visible: App.quick.vpnName.length > 0 && Cfg.get("toggles.vpn", true)
+                    icon: [App.quick.vpnActive ? "network-vpn" : "network-vpn-disconnected", "network-vpn"]
+                    label: App.quick.vpnName.length > 9 ? qsTr("VPN") : App.quick.vpnName
+                    checked: App.quick.vpnActive
+                    onToggled: App.quick.toggleVpn()
+                }
+
+                QuickToggle {
+                    visible: Cfg.get("toggles.colorPicker", true)
+                    icon: ["color-picker", "kcolorchooser", "color-management"]
+                    label: qsTr("Colour")
+                    onToggled: {
+                        view.collapseRequested()
+                        App.pickColor()
+                    }
+                }
+
+                QuickToggle {
                     visible: Cfg.modules.lyrics ?? true
                     icon: ["view-media-lyrics", "view-media-track"]
                     label: qsTr("Lyrics")
@@ -634,6 +750,239 @@ Item {
                     onToggled: {
                         App.openSettings()
                         view.collapseRequested()
+                    }
+                }
+            }
+
+            // ---- system stats --------------------------------------------------
+            // What the machine is doing, sampled once a second while this is
+            // open and not at all otherwise.
+            Rectangle {
+                id: statsCard
+                visible: !view.showingCalendar && view.showStats
+                width: parent.width
+                height: visible ? statsRow.implicitHeight + 20 : 0
+                radius: 16
+                color: Theme.tint(0.06)
+
+                readonly property var gpu: App.stats.gpu
+                readonly property bool hasGpu: gpu && gpu.name !== undefined
+                readonly property int columns: hasGpu ? 3 : 2
+
+                Row {
+                    id: statsRow
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 12
+                    readonly property real tileWidth: (width - spacing * (statsCard.columns - 1)) / statsCard.columns
+
+                    StatTile {
+                        width: statsRow.tileWidth
+                        label: qsTr("CPU")
+                        percent: App.stats.cpu
+                        detail: App.stats.cpuTemp > 0 ? Math.round(App.stats.cpuTemp) + " °C" : ""
+                    }
+
+                    StatTile {
+                        width: statsRow.tileWidth
+                        label: qsTr("Memory")
+                        percent: App.stats.memTotal > 0 ? 100 * App.stats.memUsed / App.stats.memTotal : 0
+                        detail: view.sizeText(App.stats.memUsed) + " / " + view.sizeText(App.stats.memTotal)
+                        warning: 80
+                        critical: 92
+                    }
+
+                    StatTile {
+                        visible: statsCard.hasGpu
+                        width: statsRow.tileWidth
+                        label: qsTr("GPU")
+                        percent: statsCard.gpu.util ?? 0
+                        detail: {
+                            const parts = []
+                            if ((statsCard.gpu.temp ?? 0) > 0) parts.push(Math.round(statsCard.gpu.temp) + " °C")
+                            if ((statsCard.gpu.memTotal ?? 0) > 0)
+                                parts.push(view.sizeText(statsCard.gpu.memUsed) + " / " + view.sizeText(statsCard.gpu.memTotal))
+                            return parts.join(" · ")
+                        }
+                    }
+                }
+            }
+
+            // ---- per-app volume ------------------------------------------------
+            Rectangle {
+                id: mixerCard
+                visible: !view.showingCalendar && view.showAppVolumes && App.appVolumes.streams.length > 0
+                width: parent.width
+                height: visible ? mixerColumn.implicitHeight + 20 : 0
+                radius: 16
+                color: Theme.tint(0.06)
+
+                Column {
+                    id: mixerColumn
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 8
+
+                    Repeater {
+                        model: App.appVolumes.streams
+
+                        delegate: Item {
+                            id: streamRow
+                            required property var modelData
+                            width: mixerColumn.width
+                            height: 30
+                            opacity: modelData.corked ? 0.6 : 1
+
+                            IconImage {
+                                id: appIcon
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 20
+                                height: 20
+                                names: [streamRow.modelData.icon, streamRow.modelData.name.toLowerCase(),
+                                        "audio-x-generic", "audio-volume-high"]
+                            }
+
+                            Text {
+                                id: appName
+                                anchors.left: appIcon.right
+                                anchors.leftMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 88
+                                text: streamRow.modelData.name
+                                color: Theme.foreground
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.size(11)
+                                elide: Text.ElideRight
+                            }
+
+                            Item {
+                                id: track
+                                anchors.left: appName.right
+                                anchors.leftMargin: 8
+                                anchors.right: muteButton.left
+                                anchors.rightMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 18
+
+                                // Shown at once while dragging; pactl catches up behind.
+                                property real dragValue: -1
+                                readonly property real shown: dragValue >= 0 ? dragValue
+                                                                              : streamRow.modelData.volume / 100
+
+                                LevelBar {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width
+                                    height: 5
+                                    value: track.shown
+                                    fillColor: streamRow.modelData.muted ? Theme.muted : Theme.accent
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    preventStealing: true
+                                    function apply(x) {
+                                        const v = Math.max(0, Math.min(1, x / width))
+                                        track.dragValue = v
+                                        App.appVolumes.setVolume(streamRow.modelData.index, Math.round(v * 100))
+                                    }
+                                    onPressed: mouse => apply(mouse.x)
+                                    onPositionChanged: mouse => { if (pressed) apply(mouse.x) }
+                                    onReleased: track.dragValue = -1
+                                    onWheel: wheel => {
+                                        const step = wheel.angleDelta.y > 0 ? 5 : -5
+                                        App.appVolumes.setVolume(streamRow.modelData.index,
+                                                                 Math.max(0, Math.min(100, streamRow.modelData.volume + step)))
+                                    }
+                                }
+                            }
+
+                            RoundButton {
+                                id: muteButton
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 26
+                                height: 26
+                                icon: [streamRow.modelData.muted ? "audio-volume-muted" : "audio-volume-high"]
+                                onClicked: App.appVolumes.setMuted(streamRow.modelData.index, !streamRow.modelData.muted)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- phone ---------------------------------------------------------
+            Rectangle {
+                id: phoneCard
+                readonly property var phone: App.phone.devices.length > 0 ? App.phone.devices[0] : null
+                visible: !view.showingCalendar && !App.lock.locked && phone !== null && Cfg.get("phone.inDashboard", true)
+                width: parent.width
+                height: visible ? 50 : 0
+                radius: 16
+                color: Theme.tint(0.06)
+
+                IconImage {
+                    id: phoneIcon
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 22
+                    height: 22
+                    names: ["smartphone", "phone", "kdeconnect"]
+                    opacity: phoneCard.phone && phoneCard.phone.reachable ? 1 : 0.5
+                }
+
+                Column {
+                    anchors.left: phoneIcon.right
+                    anchors.leftMargin: 10
+                    anchors.right: phoneButtons.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 1
+
+                    Text {
+                        width: parent.width
+                        text: phoneCard.phone ? phoneCard.phone.name : ""
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.size(12)
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        width: parent.width
+                        text: {
+                            const p = phoneCard.phone
+                            if (!p) return ""
+                            if (!p.reachable) return qsTr("Not connected")
+                            if (p.battery < 0) return qsTr("Connected")
+                            return p.charging ? qsTr("%1% · charging").arg(p.battery) : qsTr("%1%").arg(p.battery)
+                        }
+                        color: phoneCard.phone && phoneCard.phone.battery >= 0 && phoneCard.phone.battery <= 15
+                               && !phoneCard.phone.charging ? Theme.critical : Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.size(10)
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Row {
+                    id: phoneButtons
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    PillButton {
+                        visible: phoneCard.phone && phoneCard.phone.canRing
+                        height: 26
+                        icon: ["audio-volume-high", "notifications"]
+                        label: qsTr("Ring")
+                        onClicked: App.phone.ring(phoneCard.phone.id)
                     }
                 }
             }
@@ -828,7 +1177,10 @@ Item {
                                         return deviceRow.modelData.busyConnect
                                                ? qsTr("Connecting…") : qsTr("Disconnecting…")
                                     }
-                                    if (deviceRow.connected) return qsTr("Connected")
+                                    if (deviceRow.connected) {
+                                        const level = deviceRow.modelData.battery ?? -1
+                                        return level >= 0 ? qsTr("Connected · %1%").arg(level) : qsTr("Connected")
+                                    }
                                     if (deviceRow.modelData.paired) return qsTr("Paired")
                                     return qsTr("Available")
                                 }

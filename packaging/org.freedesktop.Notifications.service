@@ -1,0 +1,9 @@
+# Lets the session bus start Atoll when an app sends a notification before the
+# island is up, instead of waiting on a daemon that never comes.
+#
+# Installed per user (~/.local/share/dbus-1/services), which takes precedence
+# over Plasma's system-wide file of the same name without touching it.
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/bin/atoll
+SystemdService=atoll.service

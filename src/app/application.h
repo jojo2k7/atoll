@@ -9,6 +9,10 @@
 
 // Every backend below is exposed as a Q_PROPERTY, and the meta type system
 // needs the complete types, not forward declarations.
+#include "activity/activitymodel.h"
+#include "activity/timerservice.h"
+#include "activity/updatesservice.h"
+#include "ai/voiceinput.h"
 #include "focus/focusservice.h"
 #include "ai/aiservice.h"
 #include "app/shellwindow.h"
@@ -21,20 +25,33 @@
 #include "input/shortcutservice.h"
 #include "ipc/ipcservice.h"
 #include "media/lyricsservice.h"
+#include "media/appvolumes.h"
 #include "media/audiooutputs.h"
 #include "office/officeservice.h"
+#include "office/systemmonitor.h"
 #include "share/shareservice.h"
 #include "system/appactivator.h"
 #include "system/battery.h"
 #include "system/bluetooth.h"
 #include "system/wifi.h"
+#include "system/clipboardhistory.h"
 #include "system/clock.h"
+#include "system/lamps.h"
 #include "system/lockmonitor.h"
+#include "system/phone.h"
+#include "system/quicksettings.h"
 #include "system/privacymonitor.h"
 #include "system/visualizer.h"
 
 class DBusMonitor;
+class DownloadWatcher;
+class HealthMonitor;
+class JobMonitor;
+class LockKeys;
+class MeetingWatcher;
+class ScreenshotWatcher;
 class NotificationMonitor;
+class NotificationServer;
 class QQmlEngine;
 class QJSEngine;
 
@@ -70,6 +87,17 @@ class Application : public QObject
     Q_PROPERTY(PrivacyMonitor *privacy READ privacy CONSTANT)
     Q_PROPERTY(OfficeService *office READ office CONSTANT)
     Q_PROPERTY(ShortcutService *shortcuts READ shortcuts CONSTANT)
+    Q_PROPERTY(LampService *lamps READ lamps CONSTANT)
+    Q_PROPERTY(ActivityModel *activities READ activities CONSTANT)
+    Q_PROPERTY(TimerService *timers READ timers CONSTANT)
+    Q_PROPERTY(UpdatesService *updates READ updates CONSTANT)
+    Q_PROPERTY(ClipboardHistory *clipboard READ clipboard CONSTANT)
+    Q_PROPERTY(VoiceInput *voice READ voice CONSTANT)
+    Q_PROPERTY(AppVolumes *appVolumes READ appVolumes CONSTANT)
+    Q_PROPERTY(PhoneService *phone READ phone CONSTANT)
+    Q_PROPERTY(QuickSettings *quick READ quick CONSTANT)
+    /** CPU, memory, GPU and temperatures, sampled while something shows them. */
+    Q_PROPERTY(SystemMonitor *stats READ stats CONSTANT)
 
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(QString userName READ userName CONSTANT)
@@ -178,6 +206,49 @@ public:
     {
         return m_shortcuts;
     }
+    LampService *lamps() const
+    {
+        return m_lamps;
+    }
+    ActivityModel *activities() const
+    {
+        return m_activities;
+    }
+    TimerService *timers() const
+    {
+        return m_timers;
+    }
+    UpdatesService *updates() const
+    {
+        return m_updates;
+    }
+    ClipboardHistory *clipboard() const
+    {
+        return m_clipboard;
+    }
+    VoiceInput *voice() const
+    {
+        return m_voice;
+    }
+    AppVolumes *appVolumes() const
+    {
+        return m_appVolumes;
+    }
+    PhoneService *phone() const
+    {
+        return m_phone;
+    }
+    QuickSettings *quick() const
+    {
+        return m_quick;
+    }
+    SystemMonitor *stats() const
+    {
+        return m_stats;
+    }
+
+    /** Pick a colour anywhere on screen through KWin, copy its hex code and show it. */
+    Q_INVOKABLE void pickColor();
 
     QString version() const;
     /** The login name, for the office door when `office.doorName` is empty. */
@@ -210,6 +281,11 @@ public:
     Q_INVOKABLE bool islandRunning() const;
     /** Start an island, for when the settings window is the only thing running. */
     Q_INVOKABLE void startIsland();
+    /**
+     * Name of whatever currently answers org.freedesktop.Notifications
+     * ("Atoll", "Plasma", ...), or an empty string when nothing does.
+     */
+    Q_INVOKABLE QString notificationDaemon() const;
 
 Q_SIGNALS:
     void busTapChanged();
@@ -224,6 +300,7 @@ private:
     DBusMonitor *m_monitor = nullptr;
     OsdMonitor *m_osd = nullptr;
     NotificationMonitor *m_notificationMonitor = nullptr;
+    NotificationServer *m_notificationServer = nullptr;
     NotificationModel *m_notifications = nullptr;
     MprisManager *m_media = nullptr;
     AudioOutputs *m_audio = nullptr;
@@ -242,6 +319,22 @@ private:
     PrivacyMonitor *m_privacy = nullptr;
     OfficeService *m_office = nullptr;
     ShortcutService *m_shortcuts = nullptr;
+    LampService *m_lamps = nullptr;
+    ActivityModel *m_activities = nullptr;
+    TimerService *m_timers = nullptr;
+    UpdatesService *m_updates = nullptr;
+    ClipboardHistory *m_clipboard = nullptr;
+    VoiceInput *m_voice = nullptr;
+    JobMonitor *m_jobs = nullptr;
+    ScreenshotWatcher *m_screenshots = nullptr;
+    MeetingWatcher *m_meetings = nullptr;
+    LockKeys *m_lockKeys = nullptr;
+    AppVolumes *m_appVolumes = nullptr;
+    PhoneService *m_phone = nullptr;
+    QuickSettings *m_quick = nullptr;
+    SystemMonitor *m_stats = nullptr;
+    DownloadWatcher *m_downloads = nullptr;
+    HealthMonitor *m_health = nullptr;
 
     bool m_busTapActive = false;
     QString m_busError;

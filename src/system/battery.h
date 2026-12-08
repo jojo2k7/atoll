@@ -49,8 +49,16 @@ public:
     QString iconName() const;
     qint64 remainingSeconds() const;
 
+    /** On mains power: charging, full, or waiting to charge. */
+    bool pluggedIn() const
+    {
+        return m_state == 1 || m_state == 4 || m_state == 5;
+    }
+
 Q_SIGNALS:
     void changed();
+    /** The charger went in or came out - not reported for the first reading. */
+    void pluggedChanged(bool plugged);
 
 private Q_SLOTS:
     void onPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
@@ -62,6 +70,7 @@ private:
     bool m_present = false;
     int m_percent = 0;
     uint m_state = 0;
+    bool m_stateKnown = false;
     qint64 m_timeToEmpty = 0;
     qint64 m_timeToFull = 0;
     QString m_iconName;

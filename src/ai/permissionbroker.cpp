@@ -6,9 +6,10 @@
 
 #include "config/config.h"
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFileInfo>
-#include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 
@@ -32,50 +33,594 @@ const QStringList &readOnlyCommands()
         u"lscpu"_s,     u"lshw"_s,      u"lsmod"_s,    u"lsof"_s,     u"lspci"_s,    u"lsusb"_s,
         u"md5sum"_s,    u"nproc"_s,     u"od"_s,       u"pgrep"_s,    u"printenv"_s, u"printf"_s,
         u"ps"_s,        u"pwd"_s,       u"readlink"_s, u"realpath"_s, u"rg"_s,       u"sensors"_s,
-        u"seq"_s,       u"sha256sum"_s, u"sort"_s,     u"stat"_s,     u"strings"_s,  u"tail"_s,
+        u"sed"_s,       u"seq"_s,       u"sha256sum"_s, u"sort"_s,     u"stat"_s,     u"strings"_s,  u"tail"_s,
         u"tr"_s,        u"type"_s,      u"uname"_s,    u"uniq"_s,     u"uptime"_s,   u"vmstat"_s,
         u"wc"_s,        u"which"_s,     u"whoami"_s,   u"xdg-user-dir"_s, u"yes"_s,
     };
     return list;
 }
 
+/** Options and their values skipped, what is left: the words that say what to do. */
+QStringList positionals(const QStringList &args, const QStringList &takesValue)
+{
+    QStringList out;
+    for (int i = 0; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == u"--"_s) {
+            out.append(args.mid(i + 1));
+            break;
+        }
+        if (arg.startsWith(u'-') && arg.size() > 1) {
+            if (takesValue.contains(arg)) {
+                ++i;
+            }
+            continue;
+        }
+        out.append(arg);
+    }
+    return out;
+}
+
+bool firstIn(const QStringList &args, const QStringList &verbs)
+{
+    return !args.isEmpty() && verbs.contains(args.first());
+}
+
+/** `-xvf` style: a single dash, then a cluster of one-letter flags. */
+bool shortCluster(const QString &arg, QChar flag)
+{
+    return arg.size() > 1 && arg.startsWith(u'-') && !arg.startsWith(u"--"_s) && arg.mid(1).contains(flag);
+}
+
+/** `ip` and `nmcli` take any unambiguous abbreviation of their words. */
+bool abbreviates(const QString &word, const QString &full)
+{
+    return !word.isEmpty() && full.startsWith(word);
+}
+
+bool systemctlHarmless(const QStringList &args)
+{
+    static const QStringList valued = {u"-t"_s, u"--type"_s, u"-p"_s, u"--property"_s, u"-n"_s, u"--lines"_s,
+                                       u"-o"_s, u"--output"_s, u"-H"_s, u"--host"_s, u"-M"_s, u"--machine"_s,
+                                       u"--state"_s, u"-P"_s};
+    static const QStringList verbs = {u"status"_s, u"list-units"_s, u"list-unit-files"_s, u"list-timers"_s,
+                                      u"list-sockets"_s, u"list-dependencies"_s, u"is-active"_s,
+                                      u"is-enabled"_s, u"is-failed"_s, u"is-system-running"_s, u"show"_s,
+                                      u"cat"_s, u"get-default"_s};
+    const QStringList words = positionals(args, valued);
+    return words.isEmpty() || verbs.contains(words.first());
+}
+
+bool journalctlHarmless(const QStringList &args)
+{
+    static const QStringList writes = {u"--vacuum"_s, u"--rotate"_s, u"--flush"_s, u"--sync"_s,
+                                       u"--relinquish-var"_s, u"--smart-relinquish-var"_s,
+                                       u"--setup-keys"_s, u"--update-catalog"_s};
+    return std::none_of(args.cbegin(), args.cend(), [](const QString &arg) {
+        return std::any_of(writes.cbegin(), writes.cend(), [&arg](const QString &w) {
+            return arg.startsWith(w);
+        });
+    });
+}
+
+bool gitHarmless(const QStringList &args)
+{
+    if (args.isEmpty()) {
+        return true; // prints its usage
+    }
+    const QString verb = args.first();
+    const QStringList rest = args.mid(1);
+    const auto any = [&rest](auto predicate) {
+        return std::any_of(rest.cbegin(), rest.cend(), predicate);
+    };
+
+    if (verb == u"status"_s) {
+        return true;
+    }
+    if (verb == u"log"_s || verb == u"diff"_s || verb == u"show"_s) {
+        // --output writes a file, --ext-diff runs whatever program is configured.
+        return !any([](const QString &a) {
+            return a.startsWith(u"--output"_s) || a == u"--ext-diff"_s;
+        });
+    }
+    if (verb == u"branch"_s) {
+        static const QStringList changes = {u"-d"_s, u"-D"_s, u"-m"_s, u"-M"_s, u"-c"_s, u"-C"_s, u"-f"_s,
+                                            u"-u"_s, u"-t"_s, u"--delete"_s, u"--move"_s, u"--copy"_s,
+                                            u"--force"_s, u"--unset-upstream"_s, u"--edit-description"_s,
+                                            u"--no-track"_s, u"--create-reflog"_s};
+        if (any([](const QString &a) {
+                return changes.contains(a) || a.startsWith(u"--set-upstream-to"_s) || a.startsWith(u"--track"_s);
+            })) {
+            return false;
+        }
+        if (rest.contains(u"--list"_s) || rest.contains(u"-l"_s)) {
+            return true; // names after --list are patterns
+        }
+        // Otherwise a bare name creates a branch.
+        static const QStringList valued = {u"--contains"_s, u"--no-contains"_s, u"--merged"_s,
+                                           u"--no-merged"_s, u"--points-at"_s, u"--sort"_s, u"--format"_s};
+        return positionals(rest, valued).isEmpty();
+    }
+    if (verb == u"remote"_s) {
+        const QStringList words = positionals(rest, {});
+        return words.isEmpty() || words.first() == u"show"_s || words.first() == u"get-url"_s;
+    }
+    if (verb == u"config"_s) {
+        static const QStringList reads = {u"--get"_s, u"--get-all"_s, u"--get-regexp"_s, u"--get-urlmatch"_s,
+                                          u"--get-color"_s, u"--get-colorbool"_s, u"--list"_s, u"-l"_s,
+                                          u"get"_s, u"list"_s};
+        static const QStringList writes = {u"--unset"_s, u"--unset-all"_s, u"--add"_s, u"--replace-all"_s,
+                                           u"--rename-section"_s, u"--remove-section"_s, u"-e"_s,
+                                           u"--edit"_s, u"set"_s, u"unset"_s, u"rename-section"_s,
+                                           u"remove-section"_s, u"edit"_s};
+        bool reading = false;
+        for (const QString &arg : rest) {
+            if (writes.contains(arg)) {
+                return false;
+            }
+            reading = reading || reads.contains(arg);
+        }
+        // `git config user.name Somebody` has no flag at all, and writes.
+        return reading;
+    }
+    return false;
+}
+
+bool nmcliHarmless(const QStringList &args)
+{
+    if (args.contains(u"-s"_s) || args.contains(u"--show-secrets"_s)) {
+        return false;
+    }
+    static const QStringList valued = {u"-f"_s, u"--fields"_s, u"-g"_s, u"--get-values"_s, u"-c"_s,
+                                       u"--colors"_s, u"-m"_s, u"--mode"_s, u"-e"_s, u"--escape"_s,
+                                       u"-w"_s, u"--wait"_s};
+    int i = 0;
+    while (i < args.size() && args.at(i).startsWith(u'-')) {
+        i += valued.contains(args.at(i)) ? 2 : 1;
+    }
+    const QStringList words = args.mid(i);
+    if (words.isEmpty()) {
+        return true; // the overview
+    }
+    const QString object = words.at(0);
+    const QString command = words.value(1);
+    const qsizetype more = words.size() - 2;
+
+    if (abbreviates(object, u"general"_s)) {
+        return command.isEmpty() || abbreviates(command, u"status"_s) || abbreviates(command, u"permissions"_s)
+            || ((abbreviates(command, u"hostname"_s) || abbreviates(command, u"logging"_s)) && more <= 0);
+    }
+    if (abbreviates(object, u"networking"_s)) {
+        return command.isEmpty() || abbreviates(command, u"connectivity"_s);
+    }
+    if (abbreviates(object, u"radio"_s)) {
+        // `radio wifi` reports, `radio wifi off` switches it.
+        return more <= 0
+            && (command.isEmpty() || command == u"all"_s || abbreviates(command, u"wifi"_s)
+                || abbreviates(command, u"wwan"_s));
+    }
+    if (abbreviates(object, u"connection"_s)) {
+        return command.isEmpty() || abbreviates(command, u"show"_s);
+    }
+    if (abbreviates(object, u"device"_s)) {
+        if (command.isEmpty() || abbreviates(command, u"status"_s) || abbreviates(command, u"show"_s)) {
+            return true;
+        }
+        if (abbreviates(command, u"wifi"_s) || abbreviates(command, u"lldp"_s)) {
+            // Not show-password: that is the network's secret.
+            const QString sub = words.value(2);
+            return sub.isEmpty() || abbreviates(sub, u"list"_s);
+        }
+    }
+    return false;
+}
+
+bool ipHarmless(const QStringList &args)
+{
+    // -batch reads its commands from a file this classifier never sees.
+    if (args.contains(u"-b"_s) || args.contains(u"-batch"_s) || args.contains(u"-force"_s)) {
+        return false;
+    }
+    static const QStringList valued = {u"-f"_s, u"-family"_s, u"-n"_s, u"-netns"_s, u"-l"_s, u"-loops"_s,
+                                       u"-rc"_s, u"-rcvbuf"_s};
+    int i = 0;
+    while (i < args.size() && args.at(i).startsWith(u'-')) {
+        i += valued.contains(args.at(i)) ? 2 : 1;
+    }
+    const QStringList words = args.mid(i);
+    if (words.isEmpty()) {
+        return true;
+    }
+    static const QStringList objects = {u"address"_s, u"route"_s, u"link"_s, u"neighbour"_s, u"neighbor"_s,
+                                        u"rule"_s, u"maddress"_s, u"addrlabel"_s, u"netconf"_s, u"ntable"_s};
+    const QString object = words.at(0);
+    if (std::none_of(objects.cbegin(), objects.cend(), [&object](const QString &o) {
+            return abbreviates(object, o);
+        })) {
+        return false;
+    }
+    const QString command = words.value(1);
+    return command.isEmpty() || abbreviates(command, u"show"_s) || abbreviates(command, u"list"_s)
+        || command == u"lst"_s || command == u"get"_s;
+}
+
 /**
- * Tools that are read-only only in some of their moods. The second field is
- * the set of first arguments that keep them harmless; anything else falls
- * through to the ordinary rules.
+ * Tools that are read-only only in some of their moods. The check says whether
+ * these particular arguments keep them harmless. Anything else is a change: in
+ * the user's own session for the tools that live there, and as root for the
+ * ones that reach into the machine. The difference matters - the Admin tier
+ * runs the whole command line through pkexec, and `git commit` or `wpctl
+ * set-volume` run as root are wrong, not merely loud.
  */
 struct ConditionalRead {
     const char *program;
-    QStringList safeVerbs;
+    bool (*harmless)(const QStringList &args);
+    bool userSession;
 };
 
-const QList<ConditionalRead> &conditionalReads()
+const ConditionalRead *conditionalRead(const QString &program)
 {
     static const QList<ConditionalRead> list = {
-        {"systemctl", {u"status"_s, u"list-units"_s, u"list-unit-files"_s, u"list-timers"_s,
-                       u"is-active"_s, u"is-enabled"_s, u"is-failed"_s, u"show"_s, u"cat"_s}},
-        {"journalctl", {}}, // read-only by nature; writing needs a different tool
-        {"pacman", {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Ql"_s, u"-Qo"_s, u"-Qe"_s, u"-Qm"_s, u"-Qdt"_s,
-                    u"-Si"_s, u"-Ss"_s, u"-Sl"_s, u"-Sg"_s, u"-F"_s, u"-Fy"_s}},
-        {"paru", {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Si"_s, u"-Ss"_s}},
-        {"yay", {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Si"_s, u"-Ss"_s}},
-        {"flatpak", {u"list"_s, u"info"_s, u"search"_s, u"remotes"_s, u"history"_s}},
-        {"git", {u"status"_s, u"log"_s, u"diff"_s, u"show"_s, u"branch"_s, u"remote"_s, u"config"_s}},
-        {"wpctl", {u"status"_s, u"get-volume"_s, u"inspect"_s}},
-        {"pactl", {u"list"_s, u"info"_s, u"stat"_s, u"get-sink-volume"_s, u"get-default-sink"_s}},
-        {"nmcli", {u"device"_s, u"connection"_s, u"general"_s, u"networking"_s, u"radio"_s,
-                   u"-t"_s, u"-f"_s, u"--terse"_s}},
-        {"bluetoothctl", {u"show"_s, u"devices"_s, u"info"_s, u"paired-devices"_s}},
-        {"timedatectl", {u"status"_s, u"show"_s, u"list-timezones"_s}},
-        {"hostnamectl", {u"status"_s, u"show"_s}},
-        {"localectl", {u"status"_s, u"list-locales"_s, u"list-keymaps"_s}},
-        {"kreadconfig6", {}},
-        {"kreadconfig5", {}},
-        {"ip", {u"a"_s, u"addr"_s, u"r"_s, u"route"_s, u"link"_s, u"neigh"_s, u"-c"_s, u"-br"_s}},
-        {"upower", {u"-i"_s, u"-d"_s, u"-e"_s, u"--dump"_s}},
-        {"loginctl", {u"list-sessions"_s, u"show-session"_s, u"session-status"_s, u"user-status"_s}},
+        {"systemctl", systemctlHarmless, false},
+        {"journalctl", journalctlHarmless, false},
+        {"pacman", [](const QStringList &a) {
+             return firstIn(a, {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Ql"_s, u"-Qo"_s, u"-Qe"_s, u"-Qm"_s,
+                                u"-Qdt"_s, u"-Si"_s, u"-Ss"_s, u"-Sl"_s, u"-Sg"_s, u"-F"_s});
+         }, false},
+        // AUR helpers refuse to run as root, so their changes stay in the session.
+        {"paru", [](const QStringList &a) {
+             return firstIn(a, {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Si"_s, u"-Ss"_s});
+         }, true},
+        {"yay", [](const QStringList &a) {
+             return firstIn(a, {u"-Q"_s, u"-Qi"_s, u"-Qs"_s, u"-Si"_s, u"-Ss"_s});
+         }, true},
+        {"flatpak", [](const QStringList &a) {
+             return firstIn(a, {u"list"_s, u"info"_s, u"search"_s, u"remotes"_s, u"history"_s});
+         }, true},
+        {"git", gitHarmless, true},
+        {"wpctl", [](const QStringList &a) {
+             return firstIn(a, {u"status"_s, u"get-volume"_s, u"inspect"_s});
+         }, true},
+        {"pactl", [](const QStringList &a) {
+             return firstIn(a, {u"list"_s, u"info"_s, u"stat"_s, u"get-sink-volume"_s, u"get-default-sink"_s});
+         }, true},
+        {"nmcli", nmcliHarmless, true},
+        {"bluetoothctl", [](const QStringList &a) {
+             return firstIn(a, {u"show"_s, u"devices"_s, u"info"_s, u"paired-devices"_s});
+         }, true},
+        {"timedatectl", [](const QStringList &a) {
+             return a.isEmpty() || firstIn(a, {u"status"_s, u"show"_s, u"list-timezones"_s});
+         }, false},
+        {"hostnamectl", [](const QStringList &a) {
+             return a.isEmpty() || firstIn(a, {u"status"_s, u"show"_s});
+         }, false},
+        {"localectl", [](const QStringList &a) {
+             return a.isEmpty() || firstIn(a, {u"status"_s, u"list-locales"_s, u"list-keymaps"_s});
+         }, false},
+        {"kreadconfig6", [](const QStringList &) { return true; }, true},
+        {"kreadconfig5", [](const QStringList &) { return true; }, true},
+        {"ip", ipHarmless, false},
+        {"upower", [](const QStringList &a) {
+             return firstIn(a, {u"-i"_s, u"-d"_s, u"-e"_s, u"--dump"_s});
+         }, true},
+        {"loginctl", [](const QStringList &a) {
+             return a.isEmpty() || firstIn(a, {u"list-sessions"_s, u"show-session"_s, u"session-status"_s,
+                                               u"user-status"_s});
+         }, false},
     };
-    return list;
+    for (const ConditionalRead &entry : list) {
+        if (program == QLatin1StringView(entry.program)) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * Whether a sed script only edits the text flowing through it. GNU sed can
+ * also write files (w, W, the w flag), read them (r, R) and run commands (e,
+ * the e flag); anything this does not recognise counts as one of those.
+ */
+bool sedScriptHarmless(const QString &s)
+{
+    qsizetype i = 0;
+    const qsizetype n = s.size();
+    const auto skipBlank = [&] {
+        while (i < n && (s.at(i) == u' ' || s.at(i) == u'\t')) {
+            ++i;
+        }
+    };
+    // Past the closing delimiter, escapes honoured; false when it never closes.
+    const auto delimited = [&](QChar delimiter) {
+        while (i < n && s.at(i) != delimiter) {
+            i += s.at(i) == u'\\' ? 2 : 1;
+        }
+        if (i >= n) {
+            return false;
+        }
+        ++i;
+        return true;
+    };
+    const auto address = [&] {
+        if (i < n && (s.at(i).isDigit() || s.at(i) == u'$')) {
+            while (i < n && (s.at(i).isDigit() || s.at(i) == u'$' || s.at(i) == u'~')) {
+                ++i;
+            }
+            return true;
+        }
+        if (i < n && (s.at(i) == u'/' || (s.at(i) == u'\\' && i + 1 < n))) {
+            const QChar delimiter = s.at(i) == u'/' ? u'/' : s.at(i + 1);
+            i += s.at(i) == u'/' ? 1 : 2;
+            if (!delimited(delimiter)) {
+                return false;
+            }
+            while (i < n && (s.at(i) == u'I' || s.at(i) == u'M')) {
+                ++i;
+            }
+        }
+        return true;
+    };
+
+    while (i < n) {
+        skipBlank();
+        if (i >= n) {
+            break;
+        }
+        const QChar first = s.at(i);
+        if (first == u';' || first == u'\n' || first == u'{' || first == u'}') {
+            ++i;
+            continue;
+        }
+        if (first == u'#') {
+            while (i < n && s.at(i) != u'\n') {
+                ++i;
+            }
+            continue;
+        }
+        if (!address()) {
+            return false;
+        }
+        skipBlank();
+        if (i < n && s.at(i) == u',') {
+            ++i;
+            skipBlank();
+            if (i < n && (s.at(i) == u'+' || s.at(i) == u'~')) {
+                ++i;
+            }
+            if (!address()) {
+                return false;
+            }
+            skipBlank();
+        }
+        if (i < n && s.at(i) == u'!') {
+            ++i;
+            skipBlank();
+        }
+        if (i >= n) {
+            return true;
+        }
+        const char16_t command = s.at(i++).unicode();
+        switch (command) {
+        case u'{':
+        case u'}':
+        case u';':
+        case u'\n':
+            continue;
+        case u's': {
+            if (i >= n || s.at(i) == u'\\' || s.at(i) == u'\n') {
+                return false;
+            }
+            const QChar delimiter = s.at(i++);
+            if (!delimited(delimiter) || !delimited(delimiter)) {
+                return false;
+            }
+            while (i < n && s.at(i).isLetterOrNumber()) {
+                const QChar flag = s.at(i++);
+                if (flag == u'e' || flag == u'w') {
+                    return false;
+                }
+            }
+            continue;
+        }
+        case u'y': {
+            if (i >= n) {
+                return false;
+            }
+            const QChar delimiter = s.at(i++);
+            if (!delimited(delimiter) || !delimited(delimiter)) {
+                return false;
+            }
+            continue;
+        }
+        case u'a':
+        case u'i':
+        case u'c':
+            while (i < n && s.at(i) != u'\n') {
+                i += s.at(i) == u'\\' ? 2 : 1;
+            }
+            continue;
+        case u':':
+        case u'b':
+        case u't':
+        case u'T':
+            while (i < n && s.at(i) != u';' && s.at(i) != u'\n') {
+                ++i;
+            }
+            continue;
+        case u'q':
+        case u'Q':
+        case u'l':
+        case u'L':
+            skipBlank();
+            while (i < n && s.at(i).isDigit()) {
+                ++i;
+            }
+            continue;
+        case u'=':
+        case u'd':
+        case u'D':
+        case u'g':
+        case u'G':
+        case u'h':
+        case u'H':
+        case u'n':
+        case u'N':
+        case u'p':
+        case u'P':
+        case u'x':
+        case u'z':
+        case u'F':
+            continue;
+        default:
+            return false; // e, w, W, r, R and anything unknown
+        }
+    }
+    return true;
+}
+
+bool sedHarmless(const QStringList &args)
+{
+    QStringList scripts;
+    QStringList operands;
+    bool explicitScript = false;
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == u"--"_s) {
+            operands.append(args.mid(i + 1));
+            break;
+        }
+        if (arg.startsWith(u"--"_s)) {
+            // A script in a file is a script this classifier cannot read.
+            if (arg.startsWith(u"--in-place"_s) || arg.startsWith(u"--file"_s)) {
+                return false;
+            }
+            if (arg.startsWith(u"--expression"_s)) {
+                explicitScript = true;
+                scripts.append(arg.contains(u'=') ? arg.section(u'=', 1) : args.value(++i));
+            } else if (arg == u"--line-length"_s) {
+                ++i;
+            }
+            continue;
+        }
+        if (arg.startsWith(u'-') && arg.size() > 1) {
+            for (qsizetype j = 1; j < arg.size(); ++j) {
+                const QChar flag = arg.at(j);
+                if (flag == u'i' || flag == u'f') {
+                    return false;
+                }
+                if (flag == u'e' || flag == u'l') {
+                    const QString value = j + 1 < arg.size() ? arg.mid(j + 1) : args.value(++i);
+                    if (flag == u'e') {
+                        explicitScript = true;
+                        scripts.append(value);
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+        operands.append(arg);
+    }
+    if (!explicitScript && !operands.isEmpty()) {
+        scripts.append(operands.first());
+    }
+    return std::all_of(scripts.cbegin(), scripts.cend(), sedScriptHarmless);
+}
+
+/** awk can run commands (system, pipes, getline) and write files (print >). */
+bool awkHarmless(const QStringList &args)
+{
+    QString program;
+    bool found = false;
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        const QString &arg = args.at(i);
+        if (arg == u"--"_s) {
+            if (!found) {
+                program = args.value(i + 1);
+                found = true;
+            }
+            break;
+        }
+        // A program in a file, or gawk loading an extension or a library.
+        if ((arg.startsWith(u"-f"_s) && !arg.startsWith(u"--"_s)) || arg.startsWith(u"--file"_s)
+            || arg.startsWith(u"-i"_s) || arg.startsWith(u"--include"_s) || arg.startsWith(u"-l"_s)
+            || arg.startsWith(u"--load"_s) || arg == u"-E"_s || arg.startsWith(u"--exec"_s)) {
+            return false;
+        }
+        if (arg == u"-F"_s || arg == u"-v"_s) {
+            ++i;
+            continue;
+        }
+        if (arg == u"-e"_s || arg == u"--source"_s) {
+            program += u'\n' + args.value(++i);
+            found = true;
+            continue;
+        }
+        if (arg.startsWith(u'-') && arg.size() > 1) {
+            continue;
+        }
+        if (!found) {
+            program = arg;
+            found = true;
+        }
+    }
+    static const QRegularExpression risky(
+        uR"(\bsystem\s*\(|\bgetline\b|\bprintf?\b[^;{}]*[>|]|@load|@include)"_s);
+    return !risky.match(program).hasMatch();
+}
+
+/** Read-only tools with a flag or two that writes a file or runs another program. */
+bool readerHarmless(const QString &program, const QStringList &args)
+{
+    const auto any = [&args](auto predicate) {
+        return std::any_of(args.cbegin(), args.cend(), predicate);
+    };
+    if (program == u"env"_s) {
+        // `env cmd` never reaches here - wordsOf looks through it. With options
+        // the command it runs is not worth parsing out.
+        return args.isEmpty();
+    }
+    if (program == u"find"_s) {
+        static const QStringList acts = {u"-exec"_s, u"-execdir"_s, u"-ok"_s, u"-okdir"_s, u"-delete"_s,
+                                         u"-fprint"_s, u"-fprint0"_s, u"-fprintf"_s, u"-fls"_s};
+        return !any([](const QString &a) { return acts.contains(a); });
+    }
+    if (program == u"sed"_s) {
+        return sedHarmless(args);
+    }
+    if (program == u"awk"_s) {
+        return awkHarmless(args);
+    }
+    if (program == u"sort"_s) {
+        return !any([](const QString &a) {
+            return a.startsWith(u"--output"_s) || a.startsWith(u"--compress-program"_s) || shortCluster(a, u'o');
+        });
+    }
+    if (program == u"uniq"_s) {
+        // `uniq in out` writes out.
+        return positionals(args, {u"-f"_s, u"-s"_s, u"-w"_s}).size() < 2;
+    }
+    if (program == u"less"_s) {
+        return !any([](const QString &a) {
+            return a.startsWith(u'+') || a.startsWith(u"--log-file"_s) || a.startsWith(u"--LOG-FILE"_s)
+                || shortCluster(a, u'o') || shortCluster(a, u'O');
+        });
+    }
+    if (program == u"rg"_s) {
+        return !any([](const QString &a) { return a.startsWith(u"--pre"_s); });
+    }
+    if (program == u"file"_s) {
+        return !any([](const QString &a) { return a == u"-C"_s || a == u"--compile"_s; });
+    }
+    if (program == u"date"_s) {
+        return !any([](const QString &a) { return a.startsWith(u"-s"_s) || a.startsWith(u"--set"_s); });
+    }
+    if (program == u"hostname"_s) {
+        return positionals(args, {}).isEmpty() && !any([](const QString &a) {
+            return a == u"-F"_s || a.startsWith(u"--file"_s) || a == u"-b"_s || a == u"--boot"_s;
+        });
+    }
+    return true;
 }
 
 /** Programs that always mean "as root", whether or not sudo is spelled out. */
@@ -107,6 +652,24 @@ bool isForbiddenProgram(const QString &program)
     return program.startsWith(u"mkfs."_s);
 }
 
+/** Places under $HOME that hold secrets. */
+const QStringList &secretHomeTails()
+{
+    static const QStringList list = {
+        u"/.ssh"_s,
+        u"/.gnupg"_s,
+        u"/.password-store"_s,
+        u"/.local/share/kwalletd"_s,
+        u"/.local/share/keyrings"_s,
+        u"/.config/atoll/credentials.json"_s,
+        u"/.local/share/atoll/credentials.json"_s,
+        u"/.pki"_s,
+        u"/.aws"_s,
+        u"/.netrc"_s,
+    };
+    return list;
+}
+
 /** Directories that hold secrets. Nothing in here is readable or writable. */
 bool isSecretPath(const QString &absolute)
 {
@@ -119,18 +682,7 @@ bool isSecretPath(const QString &absolute)
         return absolute == prefix || absolute.startsWith(prefix + u'/');
     };
 
-    static const QStringList relative = {
-        u"/.ssh"_s,
-        u"/.gnupg"_s,
-        u"/.password-store"_s,
-        u"/.local/share/kwalletd"_s,
-        u"/.local/share/keyrings"_s,
-        u"/.config/atoll/credentials.json"_s,
-        u"/.local/share/atoll/credentials.json"_s,
-        u"/.pki"_s,
-        u"/.aws"_s,
-        u"/.netrc"_s,
-    };
+    const QStringList &relative = secretHomeTails();
     for (const QString &tail : relative) {
         if (under(home + tail)) {
             return true;
@@ -158,53 +710,205 @@ bool isSecretPath(const QString &absolute)
     return absolute.startsWith(u"/etc/ssh/ssh_host"_s);
 }
 
-/** Strip the shell noise that hides the real program name. */
-QString programOf(const QString &segment)
+/** The words of one command, with what comes before the program set apart. */
+struct CommandWords {
+    QStringList assignments;
+    QString program;
+    QStringList args;
+};
+
+/**
+ * The program a word names. A path into the system's own directories is the
+ * same program as its bare name; one anywhere else is whatever somebody put
+ * there, whatever it happens to be called - `/tmp/x/cat` is not cat.
+ */
+QString programName(const QString &word)
 {
-    const QStringList words = QProcess::splitCommand(segment);
-    for (const QString &word : words) {
-        // Leading VAR=value assignments, and the wrappers that change nothing
-        // about what is ultimately run.
-        if (word.contains(u'=') && !word.startsWith(u'-') && !word.contains(u'/')) {
-            continue;
-        }
-        if (word == u"command"_s || word == u"exec"_s || word == u"nohup"_s
-            || word == u"nice"_s || word == u"time"_s || word == u"stdbuf"_s) {
-            continue;
-        }
-        return QFileInfo(word).fileName();
+    if (!word.contains(u'/')) {
+        return word;
     }
-    return {};
+    static const QStringList trusted = {u"/usr/bin"_s, u"/bin"_s, u"/usr/sbin"_s, u"/sbin"_s,
+                                        u"/usr/local/bin"_s};
+    const QFileInfo info(QDir::cleanPath(word));
+    return trusted.contains(info.absolutePath()) ? info.fileName() : info.absoluteFilePath();
 }
 
-/** The arguments after the program, wrappers already skipped. */
-QStringList argumentsOf(const QString &segment)
+/**
+ * Words the way the shell sees them: single quotes literal, double quotes
+ * with their few escapes, a backslash outside both taking the next character.
+ * QProcess::splitCommand knows only double quotes, which turned
+ * `awk 'BEGIN { system("rm x") }'` into five harmless-looking words.
+ */
+QStringList shellWords(const QString &text)
 {
-    QStringList words = QProcess::splitCommand(segment);
-    while (!words.isEmpty()) {
-        const QString word = words.first();
-        if ((word.contains(u'=') && !word.startsWith(u'-') && !word.contains(u'/'))
-            || word == u"command"_s || word == u"exec"_s || word == u"nohup"_s
-            || word == u"nice"_s || word == u"time"_s || word == u"stdbuf"_s) {
-            words.removeFirst();
+    QStringList words;
+    QString word;
+    bool inWord = false;
+    QChar quote;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const QChar c = text.at(i);
+        const QChar next = i + 1 < text.size() ? text.at(i + 1) : QChar();
+        if (quote == u'\'') {
+            if (c == u'\'') {
+                quote = QChar();
+            } else {
+                word.append(c);
+            }
             continue;
         }
-        words.removeFirst(); // the program itself
-        break;
+        if (quote == u'"') {
+            if (c == u'"') {
+                quote = QChar();
+            } else if (c == u'\\' && (next == u'"' || next == u'\\' || next == u'$' || next == u'`')) {
+                word.append(next);
+                ++i;
+            } else {
+                word.append(c);
+            }
+            continue;
+        }
+        if (c == u'\\' && !next.isNull()) {
+            word.append(next);
+            ++i;
+            inWord = true;
+            continue;
+        }
+        if (c == u'\'' || c == u'"') {
+            quote = c;
+            inWord = true;
+            continue;
+        }
+        if (c.isSpace()) {
+            if (inWord) {
+                words.append(word);
+                word.clear();
+                inWord = false;
+            }
+            continue;
+        }
+        word.append(c);
+        inWord = true;
+    }
+    if (inWord) {
+        words.append(word);
     }
     return words;
 }
 
-/** Split on the operators that chain one command into the next. */
+/** Strip the shell noise that hides the real program name. */
+CommandWords wordsOf(const QString &segment)
+{
+    static const QRegularExpression assignment(u"^[A-Za-z_][A-Za-z0-9_]*\\+?="_s);
+    static const QStringList wrappers = {u"command"_s, u"exec"_s, u"nohup"_s, u"nice"_s, u"time"_s,
+                                         u"stdbuf"_s};
+    CommandWords out;
+    QStringList words = shellWords(segment);
+    while (!words.isEmpty()) {
+        const QString word = words.first();
+        if (assignment.match(word).hasMatch()) {
+            out.assignments.append(word);
+            words.removeFirst();
+            continue;
+        }
+        // `env NAME=value program` is a wrapper; `env -i ...` is left as env,
+        // which is then not read-only.
+        if (wrappers.contains(word)
+            || (word == u"env"_s && words.size() > 1 && !words.at(1).startsWith(u'-'))) {
+            words.removeFirst();
+            continue;
+        }
+        break;
+    }
+    if (!words.isEmpty()) {
+        out.program = programName(words.takeFirst());
+        out.args = words;
+    }
+    return out;
+}
+
+/**
+ * Variables that only change how output looks. Anything else set in front of
+ * a command can change what it runs: PAGER, LESSOPEN, GIT_EXTERNAL_DIFF,
+ * LD_PRELOAD, PATH.
+ */
+bool harmlessAssignment(const QString &word)
+{
+    static const QStringList names = {u"LANG"_s, u"LANGUAGE"_s, u"TZ"_s, u"COLUMNS"_s, u"LINES"_s,
+                                      u"NO_COLOR"_s, u"TERM"_s};
+    const QString name = word.section(u'=', 0, 0).remove(u'+');
+    return names.contains(name) || name.startsWith(u"LC_"_s);
+}
+
+/**
+ * Split on the operators that chain one command into the next, and lift out
+ * every command substitution as a command of its own - inside double quotes
+ * too, where the shell still runs it: `echo "$(rm -rf ~)"` is not an echo.
+ */
 QStringList segmentsOf(const QString &command)
 {
+    struct Open {
+        QString outer;
+        QChar quote;
+        QChar closer;
+        bool substitution;
+    };
+    QList<Open> stack;
     QStringList out;
     QString current;
     QChar quote;
-    for (int i = 0; i < command.size(); ++i) {
+
+    const auto open = [&](QChar closer, bool substitution) {
+        stack.append({current, quote, closer, substitution});
+        current.clear();
+        quote = QChar();
+    };
+    const auto close = [&] {
+        out.append(current);
+        const Open outer = stack.takeLast();
+        // A substitution leaves a word behind in the command around it; a
+        // subshell leaves nothing.
+        current = outer.substitution ? outer.outer + u'_' : outer.outer;
+        quote = outer.quote;
+    };
+    const auto flush = [&] {
+        out.append(current);
+        current.clear();
+    };
+
+    for (qsizetype i = 0; i < command.size(); ++i) {
         const QChar c = command.at(i);
-        if (!quote.isNull()) {
-            if (c == quote) {
+        const QChar next = i + 1 < command.size() ? command.at(i + 1) : QChar();
+
+        if (quote == u'\'') {
+            if (c == u'\'') {
+                quote = QChar();
+            }
+            current.append(c);
+            continue;
+        }
+        // Outside single quotes a backslash takes the next character
+        // literally, quotes included: `echo \"; rm x` runs rm.
+        if (c == u'\\' && !next.isNull()) {
+            current.append(c);
+            current.append(next);
+            ++i;
+            continue;
+        }
+        if (c == u'$' && next == u'(') {
+            ++i;
+            open(u')', true);
+            continue;
+        }
+        if (c == u'`') {
+            if (!stack.isEmpty() && stack.last().closer == u'`' && quote.isNull()) {
+                close();
+            } else {
+                open(u'`', true);
+            }
+            continue;
+        }
+        if (quote == u'"') {
+            if (c == u'"') {
                 quote = QChar();
             }
             current.append(c);
@@ -215,27 +919,38 @@ QStringList segmentsOf(const QString &command)
             current.append(c);
             continue;
         }
+        if (c == u'(') {
+            // <(...) and >(...) are substitutions; a bare ( is a subshell.
+            const bool substitution = current.endsWith(u'<') || current.endsWith(u'>');
+            if (substitution) {
+                current.chop(1);
+            }
+            open(u')', substitution);
+            continue;
+        }
+        if (c == u')') {
+            if (!stack.isEmpty() && stack.last().closer == u')') {
+                close();
+            } else {
+                flush();
+            }
+            continue;
+        }
+        // 2>&1 and &> are redirections, not a background operator.
+        if (c == u'&' && (current.endsWith(u'>') || current.endsWith(u'<') || next == u'>')) {
+            current.append(c);
+            continue;
+        }
         if (c == u';' || c == u'|' || c == u'&' || c == u'\n') {
-            out.append(current);
-            current.clear();
-            continue;
-        }
-        // Command substitution counts as its own command, so unwrap it rather
-        // than letting `echo $(rm -rf ~)` pass as an echo.
-        if (c == u'$' && i + 1 < command.size() && command.at(i + 1) == u'(') {
-            out.append(current);
-            current.clear();
-            i += 1;
-            continue;
-        }
-        if (c == u'`' || c == u'(' || c == u')') {
-            out.append(current);
-            current.clear();
+            flush();
             continue;
         }
         current.append(c);
     }
     out.append(current);
+    while (!stack.isEmpty()) {
+        out.append(stack.takeLast().outer);
+    }
 
     QStringList trimmed;
     for (const QString &segment : std::as_const(out)) {
@@ -245,6 +960,188 @@ QStringList segmentsOf(const QString &command)
         }
     }
     return trimmed;
+}
+
+struct Redirect {
+    QString target;
+    bool writes = false;
+};
+
+/** Every file one command reads from or writes to through the shell. */
+QList<Redirect> redirectsOf(const QString &segment)
+{
+    QList<Redirect> out;
+    QChar quote;
+    const qsizetype n = segment.size();
+    for (qsizetype i = 0; i < n; ++i) {
+        const QChar c = segment.at(i);
+        if (!quote.isNull()) {
+            if (c == quote) {
+                quote = QChar();
+            } else if (c == u'\\' && quote == u'"') {
+                ++i;
+            }
+            continue;
+        }
+        if (c == u'\\') {
+            ++i;
+            continue;
+        }
+        if (c == u'\'' || c == u'"') {
+            quote = c;
+            continue;
+        }
+        if (c != u'>' && c != u'<') {
+            continue;
+        }
+
+        bool writes = c == u'>';
+        if (c == u'<' && i + 1 < n && segment.at(i + 1) == u'<') {
+            // A here-document or here-string: what follows is text, not a file.
+            while (i + 1 < n && segment.at(i + 1) == u'<') {
+                ++i;
+            }
+            continue;
+        }
+        bool duplicate = false;
+        if (i + 1 < n) {
+            const QChar after = segment.at(i + 1);
+            if (c == u'<' && after == u'>') {
+                writes = true;
+                ++i;
+            } else if (c == u'>' && (after == u'>' || after == u'|')) {
+                ++i;
+            } else if (after == u'&') {
+                duplicate = true; // >&2, <&0 - unless a file name follows
+                ++i;
+            }
+        }
+        ++i;
+        while (i < n && segment.at(i).isSpace()) {
+            ++i;
+        }
+        QString target;
+        QChar targetQuote;
+        for (; i < n; ++i) {
+            const QChar t = segment.at(i);
+            if (!targetQuote.isNull()) {
+                if (t == targetQuote) {
+                    targetQuote = QChar();
+                } else {
+                    target.append(t);
+                }
+                continue;
+            }
+            if (t == u'\'' || t == u'"') {
+                targetQuote = t;
+                continue;
+            }
+            if (t.isSpace() || t == u'<' || t == u'>' || t == u'&' || t == u'|' || t == u';') {
+                --i;
+                break;
+            }
+            target.append(t);
+        }
+        static const QRegularExpression descriptor(u"^(\\d+|-)$"_s);
+        if (target.isEmpty() || (duplicate && descriptor.match(target).hasMatch())) {
+            continue;
+        }
+        static const QStringList streams = {u"/dev/null"_s, u"/dev/stdout"_s, u"/dev/stderr"_s, u"/dev/stdin"_s,
+                                            u"/dev/tty"_s};
+        if (streams.contains(target)) {
+            continue;
+        }
+        out.append({target, writes});
+    }
+    return out;
+}
+
+/** What the shell would make of a path: ~ and $HOME expanded. */
+QString expandPath(QString word)
+{
+    const QString home = QDir::homePath();
+    if (word == u"~"_s || word.startsWith(u"~/"_s)) {
+        word = home + word.mid(1);
+    }
+    word.replace(u"${HOME}"_s, home);
+    word.replace(u"$HOME"_s, home);
+    return word;
+}
+
+/** The secret places in the user's own home, which the user's own tools can read. */
+QStringList homeSecrets()
+{
+    QStringList out;
+    const QString home = QDir::homePath();
+    for (const QString &tail : secretHomeTails()) {
+        out.append(home + tail);
+    }
+    return out;
+}
+
+/** Where a command line's arguments lead, as far as secrets go. */
+struct Reach {
+    /** A secret path named outright, or through a glob that stays inside one. */
+    QString secret;
+    /** A directory above a secret, which a recursive reader would walk into. */
+    bool above = false;
+};
+
+Reach reachOf(const QStringList &args)
+{
+    Reach reach;
+    const QString home = QDir::homePath();
+    const QString cwd = QDir::currentPath();
+    const QStringList secrets = homeSecrets();
+    const auto isAbove = [&secrets](const QString &absolute) {
+        return absolute == u"/"_s || std::any_of(secrets.cbegin(), secrets.cend(), [&absolute](const QString &s) {
+                   return s.startsWith(absolute + u'/');
+               });
+    };
+
+    for (const QString &arg : args) {
+        QStringList candidates{arg};
+        const qsizetype eq = arg.indexOf(u'=');
+        if (arg.startsWith(u'-') && eq > 0) {
+            candidates.append(arg.mid(eq + 1)); // --file=~/.ssh/id_rsa
+        }
+        for (const QString &candidate : std::as_const(candidates)) {
+            QString path = expandPath(candidate);
+            if (!path.contains(u'/') && !path.startsWith(u'.')) {
+                continue;
+            }
+            // For a glob, only the part before it is known; anything under
+            // that could be matched.
+            const qsizetype glob = path.indexOf(QRegularExpression(u"[*?\\[]"_s));
+            if (glob >= 0) {
+                path = path.left(path.lastIndexOf(u'/', glob) + 1);
+                if (path.isEmpty()) {
+                    path = u"."_s;
+                }
+            }
+            // A relative path depends on a directory this cannot know for
+            // sure, so it is checked from both likely ones.
+            const QStringList bases = QDir::isAbsolutePath(path) ? QStringList{QString()} : QStringList{cwd, home};
+            for (const QString &base : bases) {
+                const QString absolute = QDir::cleanPath(base.isEmpty() ? path : base + u'/' + path);
+                if (isSecretPath(absolute)) {
+                    reach.secret = absolute;
+                    return reach;
+                }
+                reach.above = reach.above || isAbove(absolute);
+            }
+        }
+    }
+    return reach;
+}
+
+/** Programs that only look at names and sizes, never inside the files. */
+bool metadataOnly(const QString &program)
+{
+    static const QStringList list = {u"basename"_s, u"cd"_s, u"df"_s, u"dirname"_s, u"du"_s, u"file"_s,
+                                     u"find"_s, u"ls"_s, u"lsattr"_s, u"readlink"_s, u"realpath"_s,
+                                     u"stat"_s, u"test"_s, u"tree"_s, u"wc"_s, u"["_s};
+    return list.contains(program);
 }
 }
 
@@ -355,11 +1252,20 @@ AiVerdict PermissionBroker::classifyPath(const QString &path, bool forWriting) c
         return verdict;
     }
 
-    verdict.risk = inHome ? AiRisk::User : AiRisk::Admin;
+    // The scratch directories belong to the user as much as $HOME does, and
+    // the Admin tier would run the write as root and leave a file there the
+    // user cannot touch.
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const auto under = [&absolute](const QString &prefix) {
+        return !prefix.isEmpty() && (absolute == prefix || absolute.startsWith(prefix + u'/'));
+    };
+    const bool scratch = under(u"/tmp"_s) || under(u"/var/tmp"_s) || under(runtime);
+
+    verdict.risk = inHome || scratch ? AiRisk::User : AiRisk::Admin;
     // The name in the headline, the whole path in the detail below it: the
     // headline has to survive being one line on a pill.
     verdict.summary = tr("Write %1").arg(QFileInfo(absolute).fileName());
-    verdict.grantKey = inHome ? u"write:home"_s : u"write:system"_s;
+    verdict.grantKey = inHome ? u"write:home"_s : scratch ? u"write:scratch"_s : u"write:system"_s;
     return verdict;
 }
 
@@ -424,18 +1330,53 @@ AiVerdict PermissionBroker::classifyCommand(const QString &command) const
     const QStringList segments = segmentsOf(command);
     QStringList programs;
 
+    const auto refuseSecret = [&verdict](const QString &path) {
+        verdict.risk = AiRisk::Forbidden;
+        verdict.refusal = tr("%1 holds credentials. Atoll never opens it for the assistant.").arg(path);
+    };
+
     for (const QString &segment : segments) {
-        const QString program = programOf(segment);
+        const CommandWords words = wordsOf(segment);
+        const QString &program = words.program;
+        const QStringList &args = words.args;
+
+        // Where a command reads from and writes to, whatever the program:
+        // `echo` is harmless, `echo >> ~/.bashrc` is not.
+        for (const Redirect &redirect : redirectsOf(segment)) {
+            const AiVerdict target = classifyPath(expandPath(redirect.target), redirect.writes);
+            if (target.risk == AiRisk::Forbidden) {
+                refuseSecret(target.detail);
+                return verdict;
+            }
+            verdict.risk = maxRisk(verdict.risk, target.risk);
+        }
+
+        // The secrets read_file refuses stay refused through a shell: `cat
+        // ~/.ssh/id_ed25519` would otherwise hand the key to the model.
+        const Reach reach = reachOf(args);
+        if (!reach.secret.isEmpty()) {
+            refuseSecret(reach.secret);
+            return verdict;
+        }
+
         if (program.isEmpty()) {
             continue;
         }
         programs.append(program);
-        const QStringList args = argumentsOf(segment);
 
         if (isForbiddenProgram(program)) {
             verdict.risk = AiRisk::Forbidden;
             verdict.refusal = tr("`%1` can destroy the system or its accounts.").arg(program);
             return verdict;
+        }
+
+        if (!std::all_of(words.assignments.cbegin(), words.assignments.cend(), harmlessAssignment)) {
+            verdict.risk = maxRisk(verdict.risk, AiRisk::User);
+        }
+
+        // `grep -r token ~` walks straight into ~/.ssh.
+        if (reach.above && !metadataOnly(program)) {
+            verdict.risk = maxRisk(verdict.risk, AiRisk::User);
         }
 
         // Explicit escalation, or a program that only exists as root.
@@ -446,41 +1387,20 @@ AiVerdict PermissionBroker::classifyCommand(const QString &command) const
         }
 
         if (readOnlyCommands().contains(program)) {
-            continue;
-        }
-        // `sed -i` and `awk` writing through a redirect are edits, not reads.
-        if (program == u"sed"_s && !args.contains(u"-i"_s)
-            && std::none_of(args.cbegin(), args.cend(), [](const QString &a) {
-                   return a.startsWith(u"-i"_s);
-               })) {
+            if (!readerHarmless(program, args)) {
+                verdict.risk = maxRisk(verdict.risk, AiRisk::User);
+            }
             continue;
         }
 
-        bool conditionalMatched = false;
-        for (const ConditionalRead &entry : conditionalReads()) {
-            if (program != QString::fromLatin1(entry.program)) {
-                continue;
-            }
-            conditionalMatched = true;
-            if (entry.safeVerbs.isEmpty()) {
-                break; // read-only whatever the arguments
-            }
-            const QString verb = args.isEmpty() ? QString() : args.first();
-            if (!entry.safeVerbs.contains(verb)) {
+        if (const ConditionalRead *entry = conditionalRead(program)) {
+            if (!entry->harmless(args)) {
                 // systemctl --user restart is the user's own session; the same
                 // verb without --user reaches into the machine.
-                verdict.risk = maxRisk(verdict.risk,
-                                    args.contains(u"--user"_s) ? AiRisk::User : AiRisk::Admin);
+                const bool session = entry->userSession || args.contains(u"--user"_s);
+                verdict.risk = maxRisk(verdict.risk, session ? AiRisk::User : AiRisk::Admin);
             }
-            break;
-        }
-        if (conditionalMatched) {
             continue;
-        }
-
-        // A redirect writes somewhere, and where decides the tier.
-        if (segment.contains(u'>')) {
-            verdict.risk = maxRisk(verdict.risk, AiRisk::User);
         }
 
         // Anything unrecognised is assumed to change the session.

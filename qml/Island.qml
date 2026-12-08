@@ -85,6 +85,13 @@ Item {
     property bool focusExpanded: false
     property bool notificationSticky: false
     property var currentNotification: ({})
+    /** The activity that last asked for attention, and whether it is an alarm that waits. */
+    property string announcedActivity: ""
+    property bool activitySticky: false
+    /** Clipboard history, opened on purpose by an action. */
+    property bool clipboardOpen: false
+    /** What was copied, handed to the assistant along with the next question. */
+    property string aiAttachment: ""
 
     /**
      * The assistant has the island to itself while it is in front. It is not
@@ -121,6 +128,7 @@ Item {
     readonly property bool canExpand: !locked || (Cfg.lockScreen.allowExpanding ?? false)
     /** Views with buttons of their own, which the pointer triggers stay out of. */
     readonly property bool ownButtons: mode === "ai" || mode === "office" || mode === "share" || mode === "focusDetail"
+                                       || mode === "activity" || mode === "clipboard"
 
     /**
      * Priority order, highest first. An OSD outranks a notification because it
@@ -140,6 +148,7 @@ Item {
         if (sharing) {
             return "share"
         }
+        if (clipboardOpen && !locked) return "clipboard"
         if (focusExpanded && !locked) return "focusDetail"
         if (expanded) {
             return "expanded"
@@ -152,6 +161,9 @@ Item {
         }
         if ((notificationTimer.running || notificationSticky) && !lockedQuiet) {
             return "notification"
+        }
+        if ((activityTimer.running || activitySticky || activityHeld) && App.activities.count > 0) {
+            return "activity"
         }
         if (mediaTimer.running && !lockedNoMedia) {
             return "media"
@@ -229,6 +241,12 @@ Item {
         interval: Cfg.mediaPeekDuration
     }
     Timer {
+        id: activityTimer
+        interval: Cfg.get("activities.showSeconds", 5) * 1000
+    }
+    /** The pointer is resting on an activity: it stays until the pointer leaves. */
+    property bool activityHeld: false
+    Timer {
         id: busWarning
         interval: 9000
     }
@@ -236,6 +254,9 @@ Item {
         id: leaveTimer
         interval: 420
         onTriggered: {
+            if (island.clipboardOpen && !island.hovered) {
+                island.clipboardOpen = false
+            }
             if ((island.expanded || island.focusExpanded) && !island.hovered && Cfg.collapseOnLeave
                     && !(island.targetWindow && island.targetWindow.activeFocusItem
                          && island.targetWindow.activeFocusItem.objectName === "focusThought")) {
@@ -274,8 +295,15 @@ Item {
             leaveTimer.stop()
             // Touching the island acknowledges whatever it was showing.
             notificationSticky = false
-        } else if (expanded || focusExpanded) {
+        } else if (expanded || focusExpanded || clipboardOpen) {
             leaveTimer.restart()
+        }
+        // Resting on an activity keeps it open; leaving lets it go after the usual time.
+        if (hovered && mode === "activity") {
+            activityHeld = true
+        } else if (!hovered && activityHeld) {
+            activityHeld = false
+            activityTimer.restart()
         }
     }
 
@@ -309,6 +337,60 @@ Item {
             island.notificationSticky = (notification.urgency ?? 1) >= 2
                     && (Cfg.notifications.criticalStaysOpen ?? true)
             notificationTimer.restart()
+        }
+    }
+
+    Connections {
+        target: App.activities
+
+        function onAnnounced(item) {
+            if (island.expanded) {
+                return // The dashboard lists them already.
+            }
+            // On the lock screen only what the user is waiting for: alarms and meetings.
+            if (island.locked && !["timer", "reminder", "meeting", "phone"].includes(item.source)) {
+                return
+            }
+            if (App.focus.state.quiet && item.state !== "alarm") {
+                return
+            }
+            island.announcedActivity = item.id
+            island.activitySticky = item.state === "alarm"
+            activityTimer.restart()
+        }
+
+        function onRemoved(id) {
+            if (id === island.announcedActivity) {
+                island.activitySticky = false
+            }
+        }
+    }
+
+    Connections {
+        target: App.voice
+
+        // Spoken from outside the assistant - a shortcut, say - so open it and ask.
+        function onTranscribed(text) {
+            if (!island.aiActive && island.aiEnabled) {
+                App.ai.engage()
+                if (Cfg.get("ai.voice.autoSend", true)) {
+                    App.ai.ask(text)
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: App.updates
+
+        function onUpdateRequested(count) {
+            // The assistant asks before anything runs as root; without it, a terminal does.
+            if (island.aiEnabled && Cfg.get("updates.viaAssistant", true)) {
+                App.ai.engage()
+                App.ai.ask(qsTr("Please update the system - %1 package update(s) are waiting.").arg(count))
+            } else {
+                App.updates.runInTerminal()
+            }
         }
     }
 
@@ -352,6 +434,7 @@ Item {
             island.expanded = false
             island.notificationSticky = false
             notificationTimer.stop()
+            island.dismissActivity()
         }
     }
 
@@ -439,6 +522,10 @@ Item {
                 return osdComponent
             case "notification":
                 return notificationComponent
+            case "activity":
+                return activityComponent
+            case "clipboard":
+                return clipboardComponent
             case "media":
                 return island.hovered ? mediaHoverComponent : mediaComponent
             default:
@@ -627,6 +714,20 @@ Item {
      * global shortcut and `atollctl action` - so the mode guards stay with
      * the handlers and this only does what the action says.
      */
+    /** Close the activity pop-up; an alarm on it is answered by closing it. */
+    function dismissActivity() {
+        clipboardOpen = false
+        if (mode === "activity") {
+            const front = App.activities.front
+            if (front.state === "alarm") {
+                App.activities.dismiss(front.id)
+            }
+        }
+        activitySticky = false
+        activityHeld = false
+        activityTimer.stop()
+    }
+
     function runAction(id, source) {
         if (App.debugState) {
             console.warn("atoll: action", id, "from", source)
@@ -659,6 +760,50 @@ Item {
             expanded = false
             notificationSticky = false
             notificationTimer.stop()
+            dismissActivity()
+            return
+        case "clipboard":
+            clipboardOpen = !clipboardOpen && !locked && (Cfg.modules.clipboard ?? true)
+            if (clipboardOpen) expanded = false
+            return
+        case "voice":
+            if (aiEnabled) {
+                if (!aiActive) App.ai.engage()
+                App.voice.toggle()
+            }
+            return
+        case "timer":
+            App.timers.start(Cfg.get("timers.defaultMinutes", 5) * 60, "")
+            return
+        case "askClipboard": {
+            if (!aiEnabled || locked) return
+            const latest = App.clipboard.recent(1)
+            if (latest.length === 0) {
+                App.osd.showText("edit-paste", qsTr("Nothing copied yet"))
+                return
+            }
+            aiAttachment = latest[0].text
+            expanded = false
+            clipboardOpen = false
+            App.ai.engage()
+            return
+        }
+        case "colorPicker":
+            expanded = false
+            App.pickColor()
+            return
+        case "ringPhone": {
+            const phone = App.phone.devices.find(d => d.reachable && d.canRing)
+            if (phone) {
+                App.phone.ring(phone.id)
+                App.osd.showText("smartphone", qsTr("Ringing %1").arg(phone.name))
+            } else {
+                App.osd.showText("smartphone", qsTr("No phone in reach"))
+            }
+            return
+        }
+        case "powerProfile":
+            App.quick.cycleProfile()
             return
         case "settings":
             App.openSettings()
@@ -913,10 +1058,26 @@ Item {
         id: notificationComponent
         NotificationView {
             notification: island.currentNotification
+            keyboardWindow: island.targetWindow
+            onHoldRequested: island.notificationSticky = true
             onDismissRequested: {
                 island.notificationSticky = false
                 notificationTimer.stop()
             }
+        }
+    }
+
+    Component {
+        id: activityComponent
+        ActivityView {
+            leading: island.announcedActivity
+        }
+    }
+
+    Component {
+        id: clipboardComponent
+        ClipboardView {
+            onCloseRequested: island.clipboardOpen = false
         }
     }
 
@@ -938,6 +1099,8 @@ Item {
     Component {
         id: aiComponent
         AiView {
+            attachment: island.aiAttachment
+            onAttachmentUsed: island.aiAttachment = ""
             onDismissRequested: App.ai.dismiss()
         }
     }

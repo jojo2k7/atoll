@@ -8,6 +8,8 @@
  */
 #include "ipcservice.h"
 
+#include "activity/activitymodel.h"
+#include "activity/timerservice.h"
 #include "ai/screencapture.h"
 
 #include <QCoreApplication>
@@ -80,6 +82,82 @@ void IpcService::showText(const QString &icon, const QString &text)
 void IpcService::showProgress(const QString &icon, int percent, const QString &text)
 {
     Q_EMIT progressRequested(icon, percent, text);
+}
+
+namespace
+{
+QString scriptActivity(const QString &id)
+{
+    return u"script:"_s + id;
+}
+}
+
+void IpcService::activityStart(const QString &id, const QString &icon, const QString &title, const QString &text)
+{
+    if (!m_activities || id.trimmed().isEmpty()) {
+        return;
+    }
+    m_activities->upsert(scriptActivity(id),
+                         {
+                             {u"source"_s, u"script"_s},
+                             {u"icon"_s, icon.isEmpty() ? u"dialog-information"_s : icon},
+                             {u"title"_s, title},
+                             {u"text"_s, text},
+                             {u"progress"_s, -1},
+                             {u"state"_s, u"running"_s},
+                             {u"actions"_s, QVariantList()},
+                         },
+                         true);
+}
+
+void IpcService::activityUpdate(const QString &id, int percent, const QString &text)
+{
+    if (!m_activities || id.trimmed().isEmpty()) {
+        return;
+    }
+    QVariantMap fields{{u"source"_s, u"script"_s}, {u"state"_s, u"running"_s}};
+    if (percent >= -1) {
+        fields.insert(u"progress"_s, qBound(-1, percent, 100));
+    }
+    if (!text.isEmpty()) {
+        fields.insert(u"text"_s, text);
+    }
+    // An update for something never started starts it: scripts are forgiving.
+    if (!m_activities->contains(scriptActivity(id))) {
+        fields.insert(u"title"_s, id);
+    }
+    m_activities->upsert(scriptActivity(id), fields);
+}
+
+void IpcService::activityEnd(const QString &id, const QString &text, bool succeeded)
+{
+    if (!m_activities) {
+        return;
+    }
+    m_activities->finish(scriptActivity(id), succeeded ? u"done"_s : u"failed"_s, text,
+                         succeeded ? 6'000 : 15'000);
+}
+
+QString IpcService::timerStart(const QString &duration, const QString &label)
+{
+    return m_timers ? m_timers->startText(duration, label) : u"error: timers are not available"_s;
+}
+
+QString IpcService::remind(const QString &when, const QString &text)
+{
+    return m_timers ? m_timers->remind(when, text) : u"error: reminders are not available"_s;
+}
+
+QString IpcService::timerList()
+{
+    return m_timers ? m_timers->list() : QString();
+}
+
+void IpcService::timerCancel(const QString &id)
+{
+    if (m_timers) {
+        m_timers->cancel(id.contains(u':') ? id : u"timer:"_s + id);
+    }
 }
 
 void IpcService::share(const QStringList &paths)

@@ -5,7 +5,40 @@ import Atoll
 
 SettingsPage {
     title: qsTr("Notifications")
-    description: qsTr("Atoll mirrors the notifications your daemon already shows. Silencing it here does not silence your daemon.")
+    id: page
+
+    property string daemon: App.notificationDaemon()
+
+    description: qsTr("Atoll is your notification daemon when nothing else is: apps talk to it directly, and actions and replies reach them. When another daemon runs, Atoll mirrors it instead.")
+
+    SettingsGroup {
+        title: qsTr("Daemon")
+
+        ChoiceSetting {
+            label: qsTr("Be the notification daemon")
+            description: qsTr("\"When free\" takes over only if no other daemon runs and steps aside for one that starts later. \"Always\" takes the job from a running daemon. \"Never\" only mirrors.")
+            key: "notifications.server"
+            defaultValue: "auto"
+            options: [
+                { value: "auto", label: qsTr("When free") },
+                { value: "always", label: qsTr("Always") },
+                { value: "never", label: qsTr("Never") }
+            ]
+        }
+
+        SettingRow {
+            label: qsTr("Currently answering")
+            description: page.daemon === "" ? qsTr("Nobody - notifications are being lost. Start the island, or pick \"When free\".")
+                         : page.daemon === "Atoll" ? qsTr("Atoll. Notifications come straight to the island.")
+                         : qsTr("%1. Atoll is mirroring it.").arg(page.daemon)
+            last: true
+
+            PushButton {
+                text: qsTr("Check")
+                onClicked: page.daemon = App.notificationDaemon()
+            }
+        }
+    }
 
     SettingsGroup {
         title: qsTr("On the island")
@@ -37,7 +70,7 @@ SettingsPage {
 
         BoolSetting {
             label: qsTr("Show actions")
-            description: qsTr("Buttons a notification offers. As a bus observer, Atoll can only re-broadcast them; some senders ignore that.")
+            description: qsTr("Buttons a notification offers. They always work while Atoll is the daemon; when mirroring, Atoll can only re-broadcast them and some senders ignore that.")
             key: "notifications.showActions"
             defaultValue: true
         }
@@ -69,7 +102,7 @@ SettingsPage {
 
         BoolSetting {
             label: qsTr("Track notification ids")
-            description: qsTr("Pairs each observed call with its reply so notifications can be closed from the island. Turning this off makes the bus tap quieter but the close button stops working. Takes effect on restart.")
+            description: qsTr("Only matters while mirroring another daemon: pairs each observed call with its reply so notifications can be closed from the island. Takes effect on restart.")
             key: "notifications.trackIds"
             defaultValue: true
             last: true

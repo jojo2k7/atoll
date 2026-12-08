@@ -11,6 +11,7 @@
 
 class AppActivator;
 class Config;
+class NotificationServer;
 
 /**
  * The notification history the island draws from: newest first, capped, with
@@ -48,6 +49,12 @@ public:
 
     explicit NotificationModel(Config *config, AppActivator *activator, QObject *parent = nullptr);
 
+    /** When Atoll is the daemon itself, closing and actions go through it. */
+    void setServer(NotificationServer *server)
+    {
+        m_server = server;
+    }
+
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -70,6 +77,8 @@ public:
      * daemon's bus name accept it. See docs/notifications.md.
      */
     Q_INVOKABLE bool invokeAction(quint64 uid, const QString &actionKey);
+    /** Answer a notification that offered an inline reply. Only while Atoll is the daemon. */
+    Q_INVOKABLE bool reply(quint64 uid, const QString &text);
     /**
      * What a click on a notification means: hand the sender its default
      * action - through the daemon where that is possible, re-broadcast where
@@ -96,6 +105,7 @@ private:
 
     Config *m_config;
     AppActivator *m_activator;
+    NotificationServer *m_server = nullptr;
     QList<NotificationData> m_items;
     bool m_dnd = false;
 };

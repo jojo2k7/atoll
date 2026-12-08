@@ -36,6 +36,9 @@ class CalendarService : public QObject
 public:
     explicit CalendarService(Config *config, QObject *parent = nullptr);
 
+    /** The first video-call link in an event's text, or nothing. */
+    static QString findJoinUrl(const QString &text);
+
     bool hasEvents() const
     {
         return !m_upcoming.isEmpty();
@@ -67,6 +70,8 @@ private:
         bool isOverride = false;
         QString rrule;
         QList<QDateTime> exDates;
+        /** Where a video call can be joined from, if the event says. */
+        QString joinUrl;
     };
 
     void fetchSource(const QString &name, const QString &url);

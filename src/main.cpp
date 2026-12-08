@@ -11,7 +11,6 @@
 #include "office/claudeask.h"
 #include "office/claudehook.h"
 
-#include <LayerShellQt/Shell>
 
 #include <KLocalizedString>
 
@@ -157,7 +156,8 @@ int main(int argc, char *argv[])
     // how the island can be inspected under X11, in a nested compositor, or
     // when a compositor's layer-shell support is misbehaving.
     if (!settingsMode && qEnvironmentVariableIntValue("ATOLL_NO_LAYER_SHELL") <= 0) {
-        LayerShellQt::Shell::useLayerShell();
+        // What LayerShellQt::Shell::useLayerShell() did before it was deprecated.
+        qputenv("QT_WAYLAND_SHELL_INTEGRATION", "layer-shell");
     }
     if (settingsMode) {
         // useLayerShell() works by setting this, and it is inherited by any

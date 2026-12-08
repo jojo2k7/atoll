@@ -23,6 +23,7 @@ constexpr QLatin1StringView ObjectManager{"org.freedesktop.DBus.ObjectManager"};
 constexpr QLatin1StringView PropertiesInterface{"org.freedesktop.DBus.Properties"};
 constexpr QLatin1StringView AdapterInterface{"org.bluez.Adapter1"};
 constexpr QLatin1StringView DeviceInterface{"org.bluez.Device1"};
+constexpr QLatin1StringView BatteryInterface{"org.bluez.Battery1"};
 } // namespace
 
 BluetoothService::BluetoothService(QObject *parent)
@@ -144,6 +145,9 @@ void BluetoothService::applyObjects(const ObjectMap &objects)
             {u"paired"_s, paired},
             {u"trusted"_s, trusted},
             {u"connected"_s, connected},
+            {u"battery"_s, it.value().contains(BatteryInterface)
+                               ? int(it.value().value(BatteryInterface).value(u"Percentage"_s).toUInt())
+                               : -1},
             {u"busy"_s, false},
             {u"busyConnect"_s, false},
         });
@@ -194,6 +198,7 @@ void BluetoothService::applyObjects(const ObjectMap &objects)
     }
 
     m_devices = devices;
+    announce(wasDevices);
     if (wasPresent != m_present || wasPowered != m_powered || wasDevices != devices) {
         Q_EMIT changed();
     }
@@ -272,10 +277,67 @@ void BluetoothService::setDeviceBusy(const QString &path, bool busy, bool connec
     }
 }
 
+void BluetoothService::announce(const QVariantList &before)
+{
+    // The first reading is the state of things, not news.
+    if (!m_seenOnce) {
+        m_seenOnce = true;
+        return;
+    }
+    QHash<QString, bool> wasConnected;
+    for (const QVariant &entry : before) {
+        const QVariantMap device = entry.toMap();
+        wasConnected.insert(device.value(u"path"_s).toString(), device.value(u"connected"_s).toBool());
+    }
+    for (const QVariant &entry : std::as_const(m_devices)) {
+        const QVariantMap device = entry.toMap();
+        const QString path = device.value(u"path"_s).toString();
+        const QString name = device.value(u"name"_s).toString();
+        const QString icon = device.value(u"icon"_s).toString();
+        const int battery = device.value(u"battery"_s).toInt();
+        if (!device.value(u"connected"_s).toBool()) {
+            m_lowWarned.remove(path);
+            if (QTimer *pending = m_announcing.take(path)) {
+                pending->deleteLater();
+            }
+            continue;
+        }
+        if (!wasConnected.value(path, false) && !m_announcing.contains(path)) {
+            // Headsets add their battery a second or two after connecting; give
+            // it that long rather than announcing twice.
+            auto *timer = new QTimer(this);
+            timer->setSingleShot(true);
+            connect(timer, &QTimer::timeout, this, [this, path] {
+                if (QTimer *self = m_announcing.take(path)) {
+                    self->deleteLater();
+                }
+                for (const QVariant &e : std::as_const(m_devices)) {
+                    const QVariantMap d = e.toMap();
+                    if (d.value(u"path"_s).toString() == path) {
+                        Q_EMIT deviceConnected(d.value(u"name"_s).toString(), d.value(u"icon"_s).toString(),
+                                               d.value(u"battery"_s).toInt());
+                    }
+                }
+            });
+            timer->start(battery >= 0 ? 0 : 3500);
+            m_announcing.insert(path, timer);
+        } else if (m_announcing.contains(path) && battery >= 0) {
+            m_announcing.value(path)->start(0);
+        }
+        if (battery >= 0 && battery <= 15 && !m_lowWarned.contains(path)) {
+            m_lowWarned.insert(path);
+            Q_EMIT deviceBatteryLow(name, icon, battery);
+        } else if (battery > 30) {
+            m_lowWarned.remove(path);
+        }
+    }
+}
+
 void BluetoothService::onInterfacesAdded(const QDBusObjectPath &path, const QVariantMap &interfaces)
 {
     Q_UNUSED(path)
-    if (interfaces.contains(AdapterInterface) || interfaces.contains(DeviceInterface)) {
+    if (interfaces.contains(AdapterInterface) || interfaces.contains(DeviceInterface)
+        || interfaces.contains(BatteryInterface)) {
         scheduleRefresh();
     }
 }
@@ -293,7 +355,7 @@ void BluetoothService::onPropertiesChanged(const QString &interface, const QVari
 {
     Q_UNUSED(changed)
     Q_UNUSED(invalidated)
-    if (interface == AdapterInterface || interface == DeviceInterface) {
+    if (interface == AdapterInterface || interface == DeviceInterface || interface == BatteryInterface) {
         scheduleRefresh();
     }
 }

@@ -53,6 +53,13 @@ peek: the office opens on press and closes again on release.
 | `volumeUp`, `volumeDown` | Change the output volume by `controls.volumeStep` |
 | `focus` | Start a focus session, or stop the running one |
 | `dnd` | Toggle do not disturb |
+| `voice` | Talk to the assistant: the first press starts listening, the second sends |
+| `timer` | Start a timer of `timers.defaultMinutes` |
+| `clipboard` | Show the last few things copied, from Plasma's clipboard history |
+| `askClipboard` | Open the assistant with the last thing copied attached to the question |
+| `colorPicker` | Pick a colour anywhere on screen; its hex code is copied |
+| `ringPhone` | Make the paired phone ring, through KDE Connect |
+| `powerProfile` | Switch to the next power profile |
 
 The list is defined once, in `qml/Actions.qml`, and both the island and the
 settings window read it.

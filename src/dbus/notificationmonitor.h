@@ -31,6 +31,9 @@ struct NotificationData {
     int progress = -1; //!< the "value" hint, -1 when absent
     bool transient = false;
     bool resident = false;
+    /** KDE's inline reply: what the empty reply box says, and its button. */
+    QString replyPlaceholder;
+    QString replySubmit;
     QColor accent;
     QDateTime timestamp;
 };
@@ -54,6 +57,13 @@ public:
     bool handleMessage(const DBusMessageInfo &message);
     static QStringList matchRules(bool trackIds);
 
+    /**
+     * Take a notification Atoll received itself, as the notification server.
+     * The arguments are those of a Notify call; `daemonId` is the id that
+     * was handed back to the sender.
+     */
+    void ingest(const QVariantList &notifyArguments, quint32 daemonId);
+
 Q_SIGNALS:
     void posted(const NotificationData &notification);
     void idAssigned(quint64 uid, quint32 daemonId);
@@ -66,6 +76,8 @@ private:
         quint64 uid;
     };
 
+    /** Parse Notify arguments; false when the notification is filtered out. */
+    bool build(const QVariantList &notifyArguments, NotificationData *out);
     QString extractImage(const QVariantMap &hints, quint64 uid, QColor *accent) const;
 
     Config *m_config;

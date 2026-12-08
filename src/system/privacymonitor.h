@@ -32,7 +32,7 @@ struct spa_hook;
  * say so, and the island grows the matching dot until the link is gone.
  *
  * Classification walks each link backwards: the consumer must be a capture
- * stream ("Stream/Input/*"), and the source it drinks from decides the kind -
+ * stream ("Stream/Input/..."), and the source it drinks from decides the kind -
  * a v4l2 or libcamera device means camera, any other non-monitor audio source
  * means microphone, and a synthetic video source (KWin's screencast) means the
  * screen is being shared. Sink monitors are deliberately ignored: a music

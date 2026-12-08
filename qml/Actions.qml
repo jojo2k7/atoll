@@ -28,6 +28,8 @@ QtObject {
         { id: "office", label: qsTr("Claude office"), group: qsTr("Claude"), icon: "office", shortcut: true },
         { id: "officeOrPlayPause", label: qsTr("Claude office, else play / pause"), group: qsTr("Claude"), icon: "office", shortcut: true },
         { id: "assistant", label: qsTr("Ask the assistant"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
+        { id: "voice", label: qsTr("Talk to the assistant"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
+        { id: "askClipboard", label: qsTr("Ask about what I copied"), group: qsTr("Claude"), icon: "assistant", shortcut: true },
 
         { id: "playPause", label: qsTr("Play / pause"), group: qsTr("Media"), icon: "playPause", shortcut: true },
         { id: "next", label: qsTr("Next track"), group: qsTr("Media"), icon: "next", shortcut: true },
@@ -36,7 +38,12 @@ QtObject {
         { id: "volumeDown", label: qsTr("Volume down"), group: qsTr("Media"), icon: "volumeDown", shortcut: true },
 
         { id: "focus", label: qsTr("Start or stop focus"), group: qsTr("System"), icon: "focus", shortcut: true },
-        { id: "dnd", label: qsTr("Do not disturb"), group: qsTr("System"), icon: "dnd", shortcut: true }
+        { id: "dnd", label: qsTr("Do not disturb"), group: qsTr("System"), icon: "dnd", shortcut: true },
+        { id: "timer", label: qsTr("Start a timer"), group: qsTr("System"), icon: "focus", shortcut: true },
+        { id: "clipboard", label: qsTr("Clipboard history"), group: qsTr("System"), icon: "expand", shortcut: true },
+        { id: "colorPicker", label: qsTr("Pick a colour on screen"), group: qsTr("System"), icon: "expand", shortcut: true },
+        { id: "ringPhone", label: qsTr("Ring my phone"), group: qsTr("System"), icon: "expand", shortcut: true },
+        { id: "powerProfile", label: qsTr("Next power profile"), group: qsTr("System"), icon: "expand", shortcut: true }
     ]
 
     /**

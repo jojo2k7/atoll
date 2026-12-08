@@ -7,6 +7,7 @@
 #include <QDBusObjectPath>
 #include <QHash>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
@@ -63,6 +64,10 @@ public:
 
 Q_SIGNALS:
     void changed();
+    /** A device came on, with its battery level when it reports one (-1 otherwise). */
+    void deviceConnected(const QString &name, const QString &icon, int battery);
+    /** A connected device's battery fell low. */
+    void deviceBatteryLow(const QString &name, const QString &icon, int battery);
 
 private Q_SLOTS:
     void onInterfacesAdded(const QDBusObjectPath &path, const QVariantMap &interfaces);
@@ -78,6 +83,7 @@ private:
     using ObjectMap = QMap<QDBusObjectPath, InterfaceMap>;
 
     void applyObjects(const ObjectMap &objects);
+    void announce(const QVariantList &before);
     void scheduleRefresh();
     void callDevice(const QString &path, const QString &method, bool connecting);
     void setDeviceBusy(const QString &path, bool busy, bool connecting);
@@ -88,4 +94,8 @@ private:
     bool m_present = false;
     bool m_powered = false;
     QVariantList m_devices;
+    /** Devices that just connected, waiting a moment for their battery to show up. */
+    QHash<QString, QTimer *> m_announcing;
+    QSet<QString> m_lowWarned;
+    bool m_seenOnce = false;
 };

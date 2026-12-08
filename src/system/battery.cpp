@@ -70,9 +70,14 @@ void Battery::apply(const QVariantMap &properties)
     if (properties.contains(u"Percentage"_s)) {
         m_percent = qRound(properties.value(u"Percentage"_s).toDouble());
     }
+    const bool wasPlugged = pluggedIn();
+    const bool firstState = !m_stateKnown && properties.contains(u"State"_s);
     if (properties.contains(u"State"_s)) {
         m_state = properties.value(u"State"_s).toUInt();
+        m_stateKnown = true;
     }
+    // UPower briefly reports "unknown" (0) around a plug event; wait for a real state.
+    const bool plugChanged = !firstState && m_state != 0 && wasPlugged != pluggedIn();
     if (properties.contains(u"IconName"_s)) {
         m_iconName = properties.value(u"IconName"_s).toString();
     }
@@ -85,6 +90,9 @@ void Battery::apply(const QVariantMap &properties)
 
     if (before != std::make_tuple(m_present, m_percent, m_state, m_iconName, m_timeToEmpty, m_timeToFull)) {
         Q_EMIT changed();
+    }
+    if (plugChanged && m_present) {
+        Q_EMIT pluggedChanged(pluggedIn());
     }
 }
 

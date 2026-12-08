@@ -134,6 +134,16 @@ public:
         return m_processes;
     }
 
+    /**
+     * `active`, counted: views that come and go (one island per screen) each
+     * hold it while they show numbers, and sampling stops with the last one.
+     */
+    Q_INVOKABLE void hold(bool on)
+    {
+        m_holds = qMax(0, m_holds + (on ? 1 : -1));
+        setActive(m_holds > 0);
+    }
+
     /** Takes one sample right now, regardless of `active`. Used by tests. */
     Q_INVOKABLE void sampleOnce();
 
@@ -193,4 +203,5 @@ private:
     bool m_nvidiaChecked = false;
     QString m_nvidiaSmiPath;
     QProcess *m_nvidiaProcess = nullptr;
+    int m_holds = 0;
 };

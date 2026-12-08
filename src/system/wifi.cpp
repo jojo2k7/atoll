@@ -107,35 +107,7 @@ void fetchProps(QObject *context, const QString &path, const QString &interface,
  * map-of-maps is what makes both directions work, which is what makes the
  * saved-profile match possible at all.
  */
-using SettingsMap = QMap<QString, QVariantMap>;
-
-QDBusArgument &operator<<(QDBusArgument &arg, const SettingsMap &map)
-{
-    arg.beginMap(qMetaTypeId<QString>(), qMetaTypeId<QVariantMap>());
-    for (auto it = map.constBegin(); it != map.constEnd(); ++it) {
-        arg.beginMapEntry();
-        arg << it.key() << it.value();
-        arg.endMapEntry();
-    }
-    arg.endMap();
-    return arg;
-}
-
-const QDBusArgument &operator>>(const QDBusArgument &arg, SettingsMap &map)
-{
-    arg.beginMap();
-    map.clear();
-    while (!arg.atEnd()) {
-        QString key;
-        QVariantMap value;
-        arg.beginMapEntry();
-        arg >> key >> value;
-        arg.endMapEntry();
-        map.insert(key, value);
-    }
-    arg.endMap();
-    return arg;
-}
+using SettingsMap = QMap<QString, QVariantMap>; // Qt marshals QMap<K, V> itself
 } // namespace
 
 WifiService::WifiService(Config *config, QObject *parent)
@@ -566,9 +538,9 @@ void WifiService::assemble(const std::shared_ptr<Refresh> &refresh)
     if (wasPresent != m_present || wasPowered != m_powered || wasConnected != m_connected
         || wasSsid != m_activeSsid || wasNetworks != aps || wasWaiting != m_waitingForSecret) {
         if (qEnvironmentVariableIntValue("ATOLL_DEBUG_STATE") > 0) {
-            qWarning("atoll: wifi present=%d powered=%d connected=%d aps=%lld networks=%d (%s)",
+            qWarning("atoll: wifi present=%d powered=%d connected=%d aps=%lld networks=%lld (%s)",
                      m_present, m_powered, m_connected,
-                     static_cast<long long>(refresh->aps.size()), m_networks.size(),
+                     static_cast<long long>(refresh->aps.size()), static_cast<long long>(m_networks.size()),
                      qUtf8Printable(m_activeSsid));
             // One line naming every row and the bands its radios reported, so
             // the grouping can be checked against `nmcli` without a screenshot.

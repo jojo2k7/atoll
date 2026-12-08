@@ -87,6 +87,13 @@ sudo cmake --install build
 
 # ---- run it --------------------------------------------------------------
 
+say "Making Atoll the notification daemon"
+note "Apps that notify before the island is up will start it, instead of"
+note "waiting for Plasma's notification applet. Remove"
+note "~/.local/share/dbus-1/services/org.freedesktop.Notifications.service to undo."
+mkdir -p "$HOME/.local/share/dbus-1/services"
+cp packaging/org.freedesktop.Notifications.service "$HOME/.local/share/dbus-1/services/"
+
 say "Starting the island"
 systemctl --user daemon-reload
 systemctl --user enable --now atoll.service
